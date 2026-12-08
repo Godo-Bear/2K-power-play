@@ -741,8 +741,11 @@ function updateOverlays(player, dt, state, speed, ctx) {
     if (name === 'jumpshot') {
       // Up to the set point while the shot is held (timed to the meter's ideal release), then the release and follow-through
       if (ctx.released) { if (player.relAt == null) player.relAt = player.life; } else player.relAt = null;
-      const t = player.relAt == null ? SHOT.set * Math.min(1, (ctx.actionT || 0) / (ctx.meterIdeal || 0.55))
-        : Math.min(o.dur - 0.02, SHOT.release + (player.life - player.relAt) * SHOT.followRate);
+      // the shooter's own form: a quick release reaches the set point early and waits there; a slow one glides up to it
+      const sig = player.shotSig || SHOT_SIGS[0];
+      const u = Math.min(1, (ctx.actionT || 0) / (ctx.meterIdeal || 0.55));
+      const t = player.relAt == null ? SHOT.set * (1 - Math.pow(1 - u, sig.tempo))
+        : Math.min(o.dur - 0.02, SHOT.release + (player.life - player.relAt) * SHOT.followRate * sig.follow);
       applyOverlay(o, t, o.w, false);
     } else {
       // The hand follows the ball: at the top of every bounce the clip is at a hand-at-the-top frame
@@ -1011,6 +1014,36 @@ function bodyLayer(player, dt, state, speed, ctx, yaw, model) {
   turn(r.head, 1);
 }
 
+// ---------- Signature jump shots ----------
+// Every shooter has his own form, kept for his whole career: how quickly he gets to his set point, how high he
+// releases, how long he holds the follow-through, a leg kick or a little sidearm flick. Only the look changes: the
+// timing of the shot meter and the chance of making it are the same for everyone.
+export const SHOT_SIGS = [
+  { name: 'Classic', tempo: 1, height: 0, follow: 1, kick: 0, side: 0, lean: 0 },
+  { name: 'Quick release', tempo: 1.9, height: -0.05, follow: 1.3, kick: 0, side: 0, lean: 0.03 },
+  { name: 'High release', tempo: 1, height: 0.26, follow: 0.75, kick: 0, side: 0, lean: -0.03 },
+  { name: 'Push shot', tempo: 0.8, height: -0.22, follow: 1.1, kick: 0, side: 0, lean: 0.04 },
+  { name: 'Leg kick', tempo: 1.15, height: 0.08, follow: 0.9, kick: 1, side: 0, lean: -0.06 },
+  { name: 'Side flick', tempo: 1.3, height: 0.04, follow: 1.15, kick: 0, side: 0.2, lean: 0 },
+  { name: 'Slow and smooth', tempo: 0.7, height: 0.12, follow: 0.6, kick: 0, side: 0, lean: -0.02 },
+];
+const sigHash = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+export function shotSigOf(data) {
+  if (data && data.shotSig != null && SHOT_SIGS[data.shotSig]) return SHOT_SIGS[data.shotSig];
+  return SHOT_SIGS[sigHash(`${data && data.first}|${data && data.last}|${data && data.number}|shot`) % SHOT_SIGS.length];
+}
+const _sq = new THREE.Quaternion(), _sv = new THREE.Vector3(), _sf = new THREE.Vector3();
+// On top of the captured jump shot: raise or lower the shooting arm and tip it out to the side, by the shooter's form
+function signatureArm(player, yaw, model) {
+  const o = player.ov && player.ov.jumpshot, sig = player.shotSig, b = player.bones;
+  if (!o || !sig || o.w < 0.6 || !b || !b.uaR || (!sig.height && !sig.side)) return;
+  const w = o.w;
+  _sf.set(Math.sin(yaw), 0, Math.cos(yaw));
+  refreshDown(model, b.uaR);
+  if (sig.height) { _sv.crossVectors(UP, _sf).normalize(); _sq.setFromAxisAngle(_sv, -sig.height * w); rotateWorld(b.uaR, _sq); }
+  if (sig.side) { _sq.setFromAxisAngle(_sf, -sig.side * w); rotateWorld(b.uaR, _sq); }
+}
+
 function choosePose(p, state, ctx) {
   const out = { aL: null, aR: null, lL: null, lR: null };
   const mir = (d) => [-d[0], d[1], d[2]];
@@ -1045,6 +1078,7 @@ function choosePose(p, state, ctx) {
     if (!ctx.released) both([0.2, 0.5, 0.82], [-0.14, 0.97, 0.12]);          // ball set above the forehead
     else { out.aR = [[-0.14, 0.86, 0.5], [-0.04, 0.72, 0.7]]; out.aL = [[0.3, 0.35, 0.75], [0.1, 0.85, 0.35]]; } // follow-through
     if (style === 'fadeaway') out.lR = [[-0.05, -0.7, 0.72], [0, -0.9, -0.42]]; // lead knee up as he leans away
+    else if (p.shotSig && p.shotSig.kick && (ctx.released || ctx.airborne)) out.lR = [[-0.05, -0.6, 0.8], [0, -0.88, 0.47]];   // his leg kicks out on the release
   } else if (state === 'layup') {
     if (style === 'floater') {
       out.aR = [[-0.05, 0.98, 0.2], [0, 0.9, 0.42]];                           // one-hand push shot
@@ -1224,7 +1258,7 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   const runW = player.ov && player.ov.run ? player.ov.run.w : 0;   // the captured run has its own lean
   const lean = (Math.min(0.16, speed * 0.022) + (state === 'run' || state === 'dribble' ? sprintK * 0.2 : 0)) * (1 - 0.75 * runW) + (state === 'dunk' ? dunkLean(ctx.style, ctx.actionT || 0) : 0)
     + (state === 'steal' ? 0.3 : 0) + (state === 'dive' ? (ctx.actionT < 0.3 ? 0.6 + ctx.actionT * 2.5 : 1.3) : 0)
-    + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
+    + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (state === 'shoot' && player.shotSig ? player.shotSig.lean : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
   h.rotation.x += (lean - h.rotation.x) * Math.min(1, dt * (state === 'dunk' ? 18 : 8));   // a dunk's lean snaps
   // Life in the body: a bounce on every stride, a shoulder sway, and slow breathing when standing still
   player.life = (player.life || 0) + dt;
@@ -1254,6 +1288,7 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
     }
     if (!ctx.freezeMixer) player.mixer.update(dt);
   }
+  if (!player.shotSig) player.shotSig = shotSigOf(player.data);
   const ovr = updateOverlays(player, dt, state, speed, ctx), ovArms = ovr.arms;
   const b = player.bones;
   if (!b || !player.limb) return;
@@ -1269,6 +1304,7 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
     else if (!ctx.defending && ctx.holderMate && ctx.ballPos && Math.hypot(ctx.ballPos.x - player.pos.x, ctx.ballPos.z - player.pos.z) < 8.5 && idx % 2 === 0) ctx.restPose = 'ready';
   }
   bodyLayer(player, dt, state, speed, ctx, yaw, h.children[0] || h);
+  if (state === 'shoot' || state === 'ft') signatureArm(player, yaw, h.children[0] || h);
   for (const bone of [b.uaL, b.uaR, b.ulL, b.ulR]) if (bone) refreshDown(h.children[0] || h, bone);
   const sliding = ctx.defending && speed > 0.6 && !ctx.airborne && !ctx.hasBall && speed < 4.6;
   if (state === 'walk' || state === 'run' || sliding) player.walkPhase = ((player.walkPhase || 0) + dt * (sliding ? 5 + speed * 1.6 : Math.min(15, 6 + speed * 1.0))) % (Math.PI * 2);

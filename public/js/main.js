@@ -15,7 +15,7 @@ import { Game } from './game.js';
 import { applyTouchPreset } from './input.js';
 import { input, pollInput, setupTouch, tapAction, ACTIONS, bindings, setKey, setPad, resetBindings, keyName, padName, firstGamepad, touchLayout, saveTouchLayout, resetTouchLayout, applyTouchLayout } from './input.js';
 import { initAudio, setMuted, setQuiet, sfx, startMusic, stopMusic, audioReady } from './audio.js';
-import { loadCustomAssets, custom, portrait, cosmetics } from './assets.js';
+import { loadCustomAssets, custom, portrait, cosmetics, SHOT_SIGS } from './assets.js';
 import { Tutorial } from './tutorial.js';
 import { FX } from './fx.js';
 import { HAIR_STYLES } from './hair.js';
@@ -2089,7 +2089,7 @@ let snTeam = 0;
 let pendingCareer = null;
 const SKINS = ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#a0673a', '#8d5524', '#5c3a1e', '#3d2716'];
 const HAIRS = ['#111111', '#2b1b10', '#5a3a1a', '#8a6a3a', '#c9a26b', '#b23a2e', '#e8e8e8'];
-const create = { arch: 'sharpshooter', skin: SKINS[3], hair: HAIRS[0], hairStyle: 1, beard: 0 };
+const create = { arch: 'sharpshooter', skin: SKINS[3], hair: HAIRS[0], hairStyle: 1, beard: 0, shotSig: 0 };
 const BEARDS = ['Clean shaven', 'Goatee', 'Beard'];
 
 function cardHTML(c, teamIdx) {
@@ -2145,7 +2145,7 @@ $('#snStart').addEventListener('click', () => {
 
 function openCareerCreate() {
   const preview = () => {
-    const c = Season.newCareerPlayer({ first: $('#cnFirst').value.trim(), last: $('#cnLast').value.trim(), pos: Number($('#cnPos').value), number: Math.max(0, Math.min(99, Number($('#cnNum').value) || 0)), archetype: create.arch, skin: create.skin, hair: create.hair, hairStyle: create.hairStyle, beard: create.beard });
+    const c = Season.newCareerPlayer({ first: $('#cnFirst').value.trim(), last: $('#cnLast').value.trim(), pos: Number($('#cnPos').value), number: Math.max(0, Math.min(99, Number($('#cnNum').value) || 0)), archetype: create.arch, skin: create.skin, hair: create.hair, hairStyle: create.hairStyle, beard: create.beard, shotSig: create.shotSig });
     // Stable preview numbers: use archetype base without the random spread
     $('#cnCard').innerHTML = cardHTML(c);
     return c;
@@ -2171,6 +2171,8 @@ function openCareerCreate() {
     $$('#cnHairStyle button').forEach((b) => b.addEventListener('click', () => { create.hairStyle = Number(b.dataset.i); chips(); }));
     $('#cnBeard').innerHTML = BEARDS.map((n, i) => `<button class="${i === create.beard ? 'on' : ''}" data-i="${i}">${n}</button>`).join('');
     $$('#cnBeard button').forEach((b) => b.addEventListener('click', () => { create.beard = Number(b.dataset.i); chips(); }));
+    $('#cnShot').innerHTML = SHOT_SIGS.map((g, i) => `<button class="${i === create.shotSig ? 'on' : ''}" data-i="${i}">${g.name}</button>`).join('');
+    $$('#cnShot button').forEach((b) => b.addEventListener('click', () => { create.shotSig = Number(b.dataset.i); chips(); }));
     preview();
   };
   for (const id of ['#cnFirst', '#cnLast', '#cnNum']) $(id).oninput = preview;
