@@ -15,7 +15,7 @@ const BALL_R = 0.12;
 const METER_TIME = 0.62;   // seconds for meter to reach top
 const METER_TARGET = 0.88; // ideal release point on the meter (0..1)
 const v3 = () => new THREE.Vector3();
-const tmp = v3(), tmp2 = v3();
+const tmp = v3(), tmp2 = v3(), tmp3 = v3();
 const rand = (a, b) => a + Math.random() * (b - a);
 const hdist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const HALF_D = 12.2;   // metres from the basket: half court (the hoop is 12.7 m from the half-court line)
@@ -1264,13 +1264,73 @@ export class Game {
       R.t += dt;
       const h = R.handler, s = R.screener, d = this.nearestDefender(h).p;
       if (this.possession !== off || this.ball.holder !== h || R.t > 4 || !d) { off.pnr = null; continue; }
-      if (R.t > 0.9 && !R.went) { R.went = true; h.driveT = 1.5; }
+      if (R.t > 0.9 && !R.went) { R.went = true; if (!off.human) h.driveT = 1.5; }   // a person drives (or not) on their own
       if (R.t > 1.1 && !R.rolled) { R.rolled = true; s.cutT = 1.6; s.cutZ = (Math.random() - 0.5) * 1.6; }
-      if (!R.hit && hdist(s.pos, d.pos) < 1.15) { R.hit = true; d.screenedT = 0.9; this.emit('screen', { player: s, victim: d }); }
+      if (!R.hit && hdist(s.pos, d.pos) < 1.15) {
+        R.hit = true; d.screenedT = 0.9; this.emit('screen', { player: s, victim: d });
+        // A smart defense switches the screen instead of chasing round it: the big's defender picks up the ball handler
+        const def = this.other(off), sd = def.players[s.index];
+        if (!def.human && sd && sd !== d && Math.random() < 0.35 + this.diff.aiDef * 0.3) def.switch = { a: d, b: sd, until: this.time + 4 };
+      }
     }
   }
-  startPnr(off, handler) {
-    if (off.pnr || off.human) return false;
+  // Pin-down: a big sets a screen for a shooter, who comes off it to the wing for a catch-and-shoot
+  pinTick(dt) {
+    for (const off of this.teams) {
+      const R = off.pin;
+      if (!R) continue;
+      R.t += dt;
+      if (this.possession !== off || R.t > 4.2 || !this.ball.holder || this.ball.holder.team !== off) { off.pin = null; continue; }
+      const sd = this.other(off).players[R.shooter.index];
+      if (sd && !R.hit && hdist(R.screener.pos, sd.pos) < 1.2 && R.t > 0.5) { R.hit = true; sd.screenedT = 1.1; this.emit('screen', { player: R.screener, victim: sd }); }
+      // the shooter is open coming off it: hit him
+      const h = this.ball.holder;
+      if (R.t > 1.5 && !R.passed && h !== R.shooter && h.state === 'idle' && hdist(R.shooter.pos, R.spot) < 1.6 && this.nearestDefender(R.shooter).d > 1.5 && !this.passLaneBlocked(h, R.shooter)) {
+        R.passed = true; R.shooter.catchShoot = this.time + 2.2; this.startPass(h, R.shooter);
+      }
+    }
+  }
+  startPin(off, handler) {
+    if (off.pin || off.human) return false;
+    const shooter = off.players.filter((q) => q !== handler && q.index >= 1 && q.index <= 2 && q.state === 'idle').sort((a, b) => b.r.three - a.r.three)[0];
+    const screener = off.players.find((q) => q !== handler && q.index >= 3 && q.state === 'idle' && !(off.pnr && off.pnr.screener === q));
+    if (!shooter || !screener || shooter.r.three < 68) return false;
+    const dir = off.dir, side = shooter.pos.z >= 0 ? 1 : -1;
+    off.pin = { shooter, screener, t: 0, hit: false, passed: false, side, spot: new THREE.Vector3(dir * (C.HOOP_X - 6.9), 0, side * 4.6) };
+    return true;
+  }
+  // Double-teams: a hot scorer or a post-up near the rim draws a second defender from the weak side for a moment
+  trapTick() {
+    for (const def of this.teams) {
+      if (def.human || this.passive() || this.possession === def) { def.trap = null; continue; }
+      const off = this.other(def), h = this.ball.holder;
+      if (def.trap && (this.time > def.trap.until || h !== def.trap.target)) { def.trap = null; def.trapCool = this.time + 7; }
+      if (def.trap || !h || h.team !== off || this.time < (def.trapCool || 0)) continue;
+      const hoop = this.hoopOf(off), dHoop = Math.hypot(h.pos.x - hoop.x, h.pos.z);
+      const hot = h.onFire || (h.form || 0) > 0.55 || (h.stats.pts >= 8 && h.stats.pts >= Math.max(...off.players.map((q) => q.stats.pts)));
+      const post = (h.postT || 0) > 0 && dHoop < 4.5;
+      if (!(post || (hot && dHoop < 8.5))) continue;
+      if (Math.random() > (post ? 0.5 : 0.35) * this.diff.aiDef) { def.trapCool = this.time + 3; continue; }
+      // the helper: whoever guards the man farthest from the ball (the weak side), if he is close enough to get there
+      const cands = def.players.filter((q) => off.players[q.index] !== h && !q.airborne);
+      const who = cands.sort((a, b) => hdist(b.pos, off.players[b.index] ? off.players[b.index].pos : b.pos) - hdist(a.pos, off.players[a.index] ? off.players[a.index].pos : a.pos))[0];
+      const helper = cands.filter((q) => hdist(q.pos, h.pos) < 8).sort((a, b) => hdist(off.players[b.index].pos, h.pos) - hdist(off.players[a.index].pos, h.pos))[0] || who;
+      if (helper) { def.trap = { who: helper, target: h, until: this.time + 2.6 }; this.emit('doubleTeam', { team: def, player: helper, target: h }); }
+    }
+  }
+  // Your big comes up to set a screen when you hold the ball out on the perimeter for a couple of seconds
+  userScreens(dt) {
+    for (const off of this.teams) {
+      if (!off.human || this.opts.versus && !off.isUser || this.possession !== off) { off.scrT = 0; continue; }
+      const h = this.ball.holder;
+      if (!h || h.team !== off || !this.ctl(h) || h.state !== 'idle' || off.pnr || this.passive()) { off.scrT = 0; continue; }
+      const dHoop = Math.hypot(h.pos.x - this.hoopOf(off).x, h.pos.z);
+      off.scrT = dHoop > 6.5 ? (off.scrT || 0) + dt : 0;
+      if (off.scrT > 2.2 && Math.random() < dt * 0.9) { off.scrT = -4; this.startPnr(off, h, true); }
+    }
+  }
+  startPnr(off, handler, forPerson = false) {
+    if (off.pnr || (off.human && !forPerson)) return false;
     const screener = off.players.find((q) => q !== handler && q.index >= 3 && !q.airborne && q.state === 'idle');
     if (!screener) return false;
     off.pnr = { handler, screener, t: 0, went: false, rolled: false, hit: false };
@@ -1495,7 +1555,7 @@ export class Game {
     if (this.slowT > 0) { this.slowT -= dt; dt *= 0.32; if (this.slowT <= 0) this.focus = null; }
     this.time += dt;
     if (this.state === 'live' || this.state === 'ft') this.trackClips(dt);
-    if (this.state === 'live') { this.coachTick(dt); this.pnrTick(dt); if (this.transitionT > 0) this.transitionT -= dt; } else this.transitionT = 0;
+    if (this.state === 'live') { this.coachTick(dt); this.pnrTick(dt); this.pinTick(dt); this.trapTick(); this.userScreens(dt); if (this.transitionT > 0) this.transitionT -= dt; } else this.transitionT = 0;
     if (this.state === 'live') {
       // Fatigue: players tire on the court (faster when sprinting) and recover on the bench
       const k = dt / Math.max(60, this.quarterLen);
@@ -2324,6 +2384,23 @@ export class Game {
         const hd = this.nearestDefender(off.pnr.handler).p;
         if (hd) { const th = tmp2.set(this.hoopOf(off).x - hd.pos.x, 0, -hd.pos.z).normalize(); target.set(hd.pos.x + th.x * 0.85, 0, hd.pos.z + th.z * 0.85); }
       }
+      // Pin-down: the screener walls off the shooter's man; the shooter dips toward the baseline, then curls up to the wing
+      const pin = off.pin;
+      if (live && pin && (pin.screener === p || pin.shooter === p) && !pin.passed) {
+        const sd = this.other(off).players[pin.shooter.index];
+        if (pin.screener === p && sd) {
+          const hx = this.hoopOf(off).x;
+          target.set(sd.pos.x + Math.sign(hx - sd.pos.x) * 0.7, 0, sd.pos.z + (pin.side * 0.4));
+          this.moveTo(p, target, true);
+          return;
+        }
+        if (pin.shooter === p) {
+          if (pin.t < 0.9) target.set(off.dir * (C.HOOP_X - 2.2), 0, pin.side * 5.2);   // set up his man low
+          else target.copy(pin.spot);                                                   // and sprint off the screen
+          this.moveTo(p, target, pin.t >= 0.9);
+          return;
+        }
+      }
       // Perimeter players do not stand on a painted spot: they drift to open space, away from defenders and teammates,
       // and give the ball handler an outlet (corners are favoured)
       if (live && p.index <= 2 && p.cutT <= 0 && !this.passive() && !(off.pnr && off.pnr.screener === p)) {
@@ -2348,8 +2425,24 @@ export class Game {
       return;
     }
     // Defense
-    const man = off.players[p.index] || off.players[p.index % off.players.length]; // extra defenders double-team
+    let man = off.players[p.index] || off.players[p.index % off.players.length]; // extra defenders double-team
     if (!man) { p.desired.set(0, 0, 0); return; }
+    // after a switch, the two defenders have traded men for a few seconds
+    const sw = p.team.switch;
+    if (sw && this.time < sw.until) { if (sw.a === p) man = off.players[sw.b.index] || man; else if (sw.b === p) man = off.players[sw.a.index] || man; } else if (sw) p.team.switch = null;
+    // the trap: the helper leaves his man and runs at the ball, on the side away from the first defender
+    const trap = p.team.trap;
+    if (trap && trap.who === p && trap.target === b.holder && live) {
+      const h = trap.target, d1 = this.nearestDefender(h).p;
+      const away = d1 && d1 !== p ? tmp2.set(h.pos.x - d1.pos.x, 0, h.pos.z - d1.pos.z) : tmp2.set(0, 0, 1);
+      const side = tmp.set(-away.z, 0, away.x).normalize();
+      if (side.dot(tmp3.set(p.pos.x - h.pos.x, 0, p.pos.z - h.pos.z)) < 0) side.negate();
+      const t = tmp.set(h.pos.x + side.x * 0.95, 0, h.pos.z + side.z * 0.95);
+      this.moveTo(p, t, true);
+      p.faceTarget = h.pos;
+      if (hdist(p.pos, h.pos) < 1.3 && h.state === 'idle' && Math.random() < 0.012 * this.diff.aiSteal) this.attemptSteal(p);
+      return;
+    }
     const hoop = this.hoopOf(off);
     const toHoop = tmp2.set(hoop.x - man.pos.x, 0, -man.pos.z);
     const dh = toHoop.length();
@@ -2450,6 +2543,15 @@ export class Game {
       } else {
         if ((p.paintT || 0) > 2.0) { this.startShot(p); return; }  // don't hold the ball in the lane
         if (!off.pnr && p.holdT > 0.7 && dHoop > 5.5 && this.nearestDefender(p).d < 2.4 && Math.random() < 0.06 && this.startPnr(off, p)) return;
+        if (!off.pin && !off.pnr && p.holdT > 0.5 && dHoop > 6 && Math.random() < 0.05 && this.startPin(off, p)) return;
+        // Trapped by two defenders: get rid of it to whoever is open (the helper's man)
+        const close = this.allPlayers.filter((q) => q.team !== off && hdist(q.pos, p.pos) < 2.2).length;
+        if (close >= 2 && p.holdT > 0.35) {
+          const outlet = off.players.filter((q) => q !== p && !this.passLaneBlocked(p, q)).sort((a, b) => this.nearestDefender(b).d - this.nearestDefender(a).d)[0];
+          if (outlet && this.nearestDefender(outlet).d > 1.6 && Math.random() < 0.35 + p.r.pass / 250) { this.startPass(p, outlet); return; }
+        }
+        // Coming off the pin-down with the ball: shoot it in rhythm if open
+        if (p.catchShoot && this.time < p.catchShoot && this.nearestDefender(p).d > 1.3 && this.shotChance(p).three) { p.catchShoot = 0; this.startShot(p); return; }
         if (this.nearestDefender(p).d < 1.6 && dHoop > 4 && p.pumpT <= 0 && Math.random() < 0.035 && p.r.handle > 70) { this.pumpFake(p); return; }
         const me = this.shotChance(p);
         // Clock sense: always get a shot up before the quarter ends, and run the clock when protecting a late lead

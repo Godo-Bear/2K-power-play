@@ -135,6 +135,7 @@ const L = {
   pump: ['Pump fake...', 'Ball fake, trying to get him in the air.'],
   pumpBit: ['He bit on the fake! Wide open lane!', 'Got him in the air with that pump fake!'],
   post: ['Backing him down in the post.', 'Going to work in the paint.', 'Bangs him down low, using that strength.'],
+  double: ['They are sending two at him!', 'Here comes the double team.', 'Two defenders on the ball now.', 'They trap him!'],
   screen: ['Big man sets the screen!', 'Pick and roll, the screen is set.', 'The screen got him!'],
   cold: ['He is ice cold right now.', 'Nothing is falling for him tonight.'],
   fast: ['Out in transition!', 'Here they come on the break!', 'Running the floor, looking for the easy one.'],
@@ -295,6 +296,7 @@ export function attachAnnouncer(game) {
       case 'pump': say(pick(d.bit ? L.pumpBit : L.pump), { who: d.bit ? 1 : 0, priority: d.bit ? 1 : 0 }); break;
       case 'post': say(pick(L.post), { who: 1, priority: 0 }); break;
       case 'screen': say(pick(L.screen), { who: 1, priority: 0 }); break;
+      case 'doubleTeam': say(pick(L.double), { who: 1, priority: 0 }); break;
       case 'cold': say(pick(L.cold), { who: 1, priority: 0 }); break;
       case 'goaltend': speak(pick(L.vGoal), { who: 1, priority: 2 }); break;
       case 'onFire': speak(pick(L.onFire), { who: 0, priority: 2 }); break;
