@@ -45,7 +45,7 @@ function touched(k, removed) {
 }
 
 // Saves worth keeping old versions of on the server
-export const BACKUP_RE = /^pph-(career-\d+|season|draft)$/;
+export const BACKUP_RE = /^pph-(career-\d+|season|draft|franchise)$/;
 
 async function api(method, body, path = '/api/save') {
   const text = body ? JSON.stringify(body) : undefined;

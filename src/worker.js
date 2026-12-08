@@ -550,7 +550,7 @@ async function authenticate(env, raw) {
 const bearer = (request) => (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
 
 const SAVE_KEY_RE = /^pph-[a-z0-9_-]{1,40}$/i;
-const BACKUP_KEY_RE = /^pph-(career-\d+|season|draft)$/;
+const BACKUP_KEY_RE = /^pph-(career-\d+|season|draft|franchise)$/;
 const cleanTimes = (o) => {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
   const out = {};

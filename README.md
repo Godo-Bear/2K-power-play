@@ -17,6 +17,10 @@ built with Three.js and deployed on Cloudflare Workers.
 - **Contests**: a 3-point contest (5 racks, a money ball on each) and a dunk contest (3 rounds, judges score your style against three rivals)
 - **Street ball**: 3-on-3 and 21 (one on one) on the Contests screen. Ones and twos, no fouls, make it take it, first to 21 wins
 - **Draft**: like FC's draft. Eight picks from five choices each (a player at every position plus three bench players, drawn from the whole league), then a run of up to four games against tougher and tougher teams. One loss ends it. Wins pay Rep Points into every career (60, 140, 260 or 450)
+- **Franchise**: create your own team (city, name, code, colours, logo) and it joins the league in place of another team. Run the roster under a $100M salary cap: sign free agents, release players, and make one-for-one trades the other teams accept when the value is fair. Each summer players age (young ones improve toward their potential, veterans fade), there is a two-round rookie draft (worst record picks first) and a new free-agent class. Saved under `pph-franchise`, with cloud backups
+- **Weekly events**: a new twist on a quick game every week (Big Heads, Dunks Worth 3, Threes Worth 4, Turbo, Hot Hand). The first three wins each week pay Power Pass XP and coins, and the third unlocks the event-only Retro ball
+- **Practice drills** (Contests screen): Free-Throw Streak, Spot-Up Shooting and Crossover Pull-Up, graded A+ to F, with a leaderboard against your friends
+- **Badges** (My Career): Deadeye, Posterizer, Lockdown, Rim Protector, Glass Cleaner, Floor General, Clutch and Bucket Getter level up from Bronze to Hall of Fame by what your player does in games, each adding a small rating boost
 - **Practice**: no clock and no fouls. Choose how many players are on your team (1-5) and how many opponents (0-5), easy or real defense, with a shot tracker.
 - **Tutorial**: 13 interactive steps covering every control
 
@@ -55,7 +59,7 @@ built with Three.js and deployed on Cloudflare Workers.
 **Accounts and accessibility**
 - Cloud save: careers, seasons, kits, tactics and settings follow your account to any device. Saves merge key by key (the newer change of each wins), so an old tab or another device can never wipe a career it never had; each account keeps its own data in a shared browser; and the server keeps the last six versions of every career, season and draft (Settings, Backups, Restore)
 - **Admin panel**: the basketball next to the logo on the home screen opens a code page, then a panel where admins can see every account (who is online and what they are doing), look at careers, gift career-mode Rep Points, rating boosts and unlocks (or take them away again), send messages and announcements, reset passwords, suspend or delete accounts, pause sign-ups and read an activity log
-- Color-blind friendly colors, larger text, and one-handed or left-handed touch layouts
+- Color-blind friendly colors, larger text (up to Huge), one-handed or left-handed touch layouts, a high-contrast or big shot meter, simple controls (auto-timed shots, passes to the open man), reduce motion, high-contrast menus and a Very slow game speed
 
 **Controls**
 - Keyboard, mouse buttons, **gamepad** and **touch** (touch controls appear when you touch the screen)

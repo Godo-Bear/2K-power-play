@@ -27,6 +27,7 @@ import * as Draft from './draft.js';
 import * as Pass from './pass.js';
 import * as Daily from './daily.js';
 import * as Events from './events.js';
+import * as Franchise from './franchise.js';
 import * as Moments from './moments.js';
 import { gameStory, quarterStory, pickReel } from './highlights.js';
 import { initFriends, openFriends, friendsBadge } from './friends.js';
@@ -240,6 +241,7 @@ function allCareers() {
   return out;
 }
 function renderHome() {
+  Franchise.restore();
   renderQuickMatch();
   renderContinue();
   renderProfile();
@@ -313,12 +315,13 @@ function continueTarget() {
     const ng = s && Season.nextGame(s);
     if (!ng) return null;
     const opp = TEAMS[ng.h === s.team ? ng.a : ng.h], home = ng.h === s.team;
-    const title = kind === 'career' ? `${s.career.first} ${s.career.last}` : `${TEAMS[s.team].city} ${TEAMS[s.team].name}`;
-    let art = crest(TEAMS[s.team]);
+    const own = kind === 'franchise' && s.custom ? { ...TEAMS[s.team], ...s.custom } : TEAMS[s.team];
+    const title = kind === 'career' ? `${s.career.first} ${s.career.last}` : `${own.city} ${own.name}`;
+    let art = crest(own);
     if (kind === 'career') { const t = TEAMS[s.team]; const img = portrait({ skin: s.career.skin, hair: s.career.hair, hairStyle: s.career.hairStyle, beard: s.career.beard, jersey: t.primary, trim: t.accent }); if (img) art = `<img src="${img}" alt="">`; }
-    return { kind, slot, title: `${kind === 'career' ? 'Career' : 'Season'} · ${title}`, sub: `Year ${s.year} · ${ng.stage.replace(/ · .*/, '')} · ${home ? 'vs' : 'at'} ${opp.city} ${opp.name}`, art };
+    return { kind, slot, title: `${kind === 'career' ? 'Career' : kind === 'franchise' ? 'Franchise' : 'Season'} · ${title}`, sub: `Year ${s.year} · ${ng.stage.replace(/ · .*/, '')} · ${home ? 'vs' : 'at'} ${opp.city} ${opp.name}`, art };
   };
-  if (last && (last.kind === 'career' || last.kind === 'season')) { const r = tryHub(last.kind, last.slot || 1); if (r) return r; }
+  if (last && (last.kind === 'career' || last.kind === 'season' || last.kind === 'franchise')) { const r = tryHub(last.kind, last.slot || 1); if (r) return r; }
   if (last && last.kind === 'draft') {
     const d = Draft.loadDraft();
     if (d && !d.done) return { kind: 'draft', title: 'Draft run', sub: d.slot < Draft.SLOTS.length ? `Drafting · pick ${d.slot + 1} of ${Draft.SLOTS.length}` : `${d.run.wins} win${d.run.wins === 1 ? '' : 's'} so far · next game ${d.run.wins + 1}`, art: '<span class="hc-ico">✦</span>' };
@@ -511,6 +514,104 @@ function playXpCard(g) {
   setTimeout(step, 500);
 }
 
+// ---------- Franchise ----------
+const frNew = { primary: '#3c8bff', secondary: '#0b1f3a', symbol: '🚀', shape: 'shield' };
+function openFranchiseNew() {
+  const draw = () => {
+    $('#fnPrimary').innerHTML = PALETTE.map((c) => `<button class="${c === frNew.primary ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Main colour"></button>`).join('');
+    $('#fnSecondary').innerHTML = PALETTE.map((c) => `<button class="${c === frNew.secondary ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Second colour"></button>`).join('');
+    $('#fnSymbol').innerHTML = SYMBOLS.filter(Boolean).map((x) => `<button class="${x === frNew.symbol ? 'on' : ''}" data-s="${x}">${x}</button>`).join('');
+    $('#fnShape').innerHTML = Object.entries(SHAPES).map(([k, v]) => `<button class="${k === frNew.shape ? 'on' : ''}" data-sh="${k}">${v}</button>`).join('');
+    $$('#fnPrimary button').forEach((b) => b.addEventListener('click', () => { frNew.primary = b.dataset.c; sfx.menu(); draw(); }));
+    $$('#fnSecondary button').forEach((b) => b.addEventListener('click', () => { frNew.secondary = b.dataset.c; sfx.menu(); draw(); }));
+    $$('#fnSymbol button').forEach((b) => b.addEventListener('click', () => { frNew.symbol = b.dataset.s; sfx.menu(); draw(); }));
+    $$('#fnShape button').forEach((b) => b.addEventListener('click', () => { frNew.shape = b.dataset.sh; sfx.menu(); draw(); }));
+    preview();
+  };
+  const preview = () => {
+    const t = frTeamFromForm();
+    $('#fnPreview').innerHTML = `<div class="fr-card" style="--tc:${t.primary}">${crest(t, 'crest')}<b>${esc(t.city)} ${esc(t.name)}</b><small>${esc(t.id)} · replaces the ${esc(TEAMS[Number($('#fnReplace').value)].name)}</small></div>`;
+  };
+  $('#fnReplace').innerHTML = TEAMS.map((t, i) => `<option value="${i}" ${i === TEAMS.length - 2 ? 'selected' : ''}>${t.city} ${t.name} (${t.ovr})</option>`).join('');
+  $('#fnDiff').innerHTML = Object.entries(DIFFICULTY).map(([k, v]) => `<option value="${k}" ${k === settings.diff ? 'selected' : ''}>${v.label}</option>`).join('');
+  for (const id of ['#fnCity', '#fnName', '#fnId', '#fnReplace']) $(id).oninput = preview;
+  $('#fnReplace').onchange = preview;
+  draw();
+  show('franchiseNew');
+}
+function frTeamFromForm() {
+  const city = $('#fnCity').value.trim() || 'River City', name = $('#fnName').value.trim() || 'Rockets';
+  const id = ($('#fnId').value.trim() || (city[0] + name.slice(0, 2))).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3).padEnd(3, 'X');
+  return { city, name, id, primary: frNew.primary, secondary: frNew.secondary, accent: '#ffffff', logo: { symbol: frNew.symbol, shape: frNew.shape } };
+}
+$('#fnCreate').addEventListener('click', () => {
+  const t = frTeamFromForm();
+  sfx.levelUp();
+  Franchise.restore();
+  Franchise.newFranchise({ ...t, replace: Number($('#fnReplace').value), diff: $('#fnDiff').value, q: Number($('#fnQ').value) });
+  openHub('franchise');
+  hubTab = 'roster'; renderHub();
+  hud.toast('WELCOME TO THE LEAGUE', `The ${t.city} ${t.name} are open for business`, 3);
+});
+$('#tileFranchise').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); openHub('franchise'); });
+
+const money = (v) => `$${v}M`;
+const ageCls = (p) => (p.age <= 23 ? 'young' : p.age >= 32 ? 'old' : '');
+function rosterHTML(s) {
+  const pay = Franchise.payroll(s), L = Franchise.lineup(s.roster);
+  const row = (p) => { const i = s.roster.findIndex((q) => q.first === p.first && q.last === p.last && q.number === p.number); return `<tr><td>${p.pos}</td><td>${esc(p.first)} ${esc(p.last)}${p.rookie === s.year ? ' <em class="fr-tag">ROOKIE</em>' : ''}</td><td class="${ageCls(p)}">${p.age}</td><td><b>${p.ovr}</b></td><td>${p.pot || p.ovr}</td><td>${money(p.salary)}</td><td>${p.bench ? 'Bench' : '<b>Starter</b>'}</td><td><button class="fr-mini" data-rel="${i}" ${s.roster.length <= Franchise.ROSTER_MIN ? 'disabled' : ''}>Release</button></td></tr>`; };
+  return `<div class="fr-sum"><span>Payroll <b>${money(pay)}</b> of ${money(Franchise.CAP)}</span><span>Cap room <b class="${pay > Franchise.CAP - 5 ? 'warn' : ''}">${money(Franchise.CAP - pay)}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span><span>Team OVR <b>${Franchise.teamOvr(s.roster)}</b></span></div>
+    <p class="hint" style="text-align:left;margin:4px 0 8px">The best player at each position starts. Young players improve over the summer; players over 30 start to fade. POT is how good a young player can become.</p>
+    <table class="lg"><tr><th>Pos</th><th>Player</th><th>Age</th><th>OVR</th><th>POT</th><th>Salary</th><th>Role</th><th></th></tr>${L.map(row).join('')}</table>
+    ${(s.history || []).length ? `<h4 style="margin:12px 0 4px">Front office moves</h4><ul class="fr-hist">${s.history.slice().reverse().slice(0, 8).map((h) => `<li>Year ${h.year} · ${esc(h.text)}</li>`).join('')}</ul>` : ''}`;
+}
+function faHTML(s) {
+  return `<div class="fr-sum"><span>Cap room <b>${money(Franchise.CAP - Franchise.payroll(s))}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span></div>
+    <table class="lg"><tr><th>Pos</th><th>Player</th><th>Age</th><th>OVR</th><th>POT</th><th>Asks</th><th></th></tr>${s.fa.map((p, i) => { const why = Franchise.canSign(s, p); return `<tr><td>${p.pos}</td><td>${esc(p.first)} ${esc(p.last)}</td><td class="${ageCls(p)}">${p.age}</td><td><b>${p.ovr}</b></td><td>${p.pot || p.ovr}</td><td>${money(p.salary)}</td><td><button class="fr-mini primary" data-sign="${i}" ${why ? `disabled title="${esc(why)}"` : ''}>Sign</button></td></tr>`; }).join('')}</table>`;
+}
+let frTrade = { team: null, mine: null, theirs: null, msg: '' };
+function tradeHTML(s) {
+  const teams = TEAMS.map((t, i) => i).filter((i) => i !== s.team);
+  if (frTrade.team == null) frTrade.team = teams[0];
+  const theirs = Franchise.leagueRoster(s, frTrade.team);
+  const pick = (list, side) => list.map((p, i) => `<button class="fr-tp${frTrade[side] === i ? ' on' : ''}" data-side="${side}" data-i="${i}"><b>${p.ovr}</b> ${p.pos} ${esc(p.first[0])}. ${esc(p.last)} <small>${p.age ?? '?'}y · ${money(p.salary ?? Franchise.salaryOf(p))}</small></button>`).join('');
+  return `<p class="hint" style="text-align:left;margin:0 0 8px">Swap one of your players for one of theirs. They say yes when they get at least as much value back (rating, plus youth and potential), and you must stay under the cap.</p>
+    <label>Trade with <select id="frTeam">${teams.map((i) => `<option value="${i}" ${i === frTrade.team ? 'selected' : ''}>${TEAMS[i].city} ${TEAMS[i].name}</option>`).join('')}</select></label>
+    <div class="fr-trade"><div><h4>You give</h4>${pick(s.roster, 'mine')}</div><div><h4>You get</h4>${pick(theirs, 'theirs')}</div></div>
+    <div class="row" style="justify-content:flex-start"><button class="primary" id="frPropose" ${frTrade.mine == null || frTrade.theirs == null ? 'disabled' : ''}>Propose trade</button><span class="fr-msg" id="frMsg">${esc(frTrade.msg)}</span></div>`;
+}
+function wireFranchiseTab(s) {
+  $$('#hubTab [data-rel]').forEach((b) => b.addEventListener('click', () => { const p = s.roster[Number(b.dataset.rel)]; if (p && confirm(`Release ${p.first} ${p.last}? He goes to free agency.`) && Franchise.release(s, Number(b.dataset.rel))) { sfx.menu(); renderHub(); } }));
+  $$('#hubTab [data-sign]').forEach((b) => b.addEventListener('click', () => { if (Franchise.sign(s, Number(b.dataset.sign))) { sfx.levelUp(); hud.toast('SIGNED', 'He joins your roster', 2); renderHub(); } }));
+  if ($('#frTeam')) {
+    $('#frTeam').onchange = (e) => { frTrade = { team: Number(e.target.value), mine: null, theirs: null, msg: '' }; renderHub(); };
+    $$('#hubTab .fr-tp').forEach((b) => b.addEventListener('click', () => { frTrade[b.dataset.side] = Number(b.dataset.i); frTrade.msg = ''; sfx.menu(); renderHub(); }));
+    $('#frPropose').onclick = () => {
+      const r = Franchise.proposeTrade(s, frTrade.mine, frTrade.team, frTrade.theirs);
+      if (r.ok) { sfx.levelUp(); hud.toast('TRADE DONE', 'Check your new roster', 2.5); frTrade = { team: frTrade.team, mine: null, theirs: null, msg: 'Deal done!' }; }
+      else { sfx.menu(); frTrade.msg = r.why; }
+      renderHub();
+    };
+  }
+}
+// The summer: player development, then the rookie draft, then free agency
+function offseasonHTML(s) {
+  const o = s.offseason;
+  const changes = `<details class="fr-dev"><summary>Player development</summary><ul>${o.changes.map((c) => `<li>${esc(c.name)} (${c.age}) <b class="${c.to > c.from ? 'up' : c.to < c.from ? 'down' : ''}">${c.from} → ${c.to}</b></li>`).join('')}</ul></details>`;
+  if (o.step === 'draft') {
+    Franchise.draftAdvance(s);
+    const pickNo = o.picks[o.made] + 1;
+    const avail = o.cls.map((p, i) => ({ p, i })).filter((x) => !o.taken.includes(x.i)).slice(0, 10);
+    return `<h4>🎓 Rookie Draft · Year ${s.year}</h4><p style="margin:4px 0 8px;font-size:13px">You pick at <b>#${pickNo}</b> (round ${o.made + 1} of 2). The best players left:</p>
+      <div class="fr-draft">${avail.map(({ p, i }) => `<button class="fr-tp" data-draft="${i}"><b>${p.ovr}</b> ${p.pos} ${esc(p.first)} ${esc(p.last)} <small>age ${p.age} · POT ${p.pot}</small></button>`).join('')}</div>${changes}`;
+  }
+  return `<h4>✍️ Free agency is open</h4><p style="margin:4px 0 8px;font-size:13px">Sign players in the Free Agents tab, trade in the Trades tab, then start the season.</p>${changes}<button class="primary" id="frStartYear">Start Year ${s.year}</button>`;
+}
+function wireOffseason(s) {
+  $$('#hubNext [data-draft]').forEach((b) => b.addEventListener('click', () => { if (Franchise.draftPick(s, Number(b.dataset.draft))) { sfx.levelUp(); hud.toast('DRAFTED', 'A new rookie joins the team', 2); renderHub(); } }));
+  if ($('#frStartYear')) $('#frStartYear').onclick = () => { Franchise.finishOffseason(s); sfx.select(); hubTab = 'roster'; renderHub(); };
+}
+
 // ---------- Weekly events ----------
 function renderEvent() {
   const ev = Events.current(), st = Events.load();
@@ -559,6 +660,13 @@ function renderChips() {
     const news = s.allStar && s.allStar.status === 'open' ? ['⭐ All-Star Weekend', 'hot'] : s.awards && !s.awardsShown ? ['🏆 Awards are in', 'gold'] : null;
     chip('#seasonChip', news ? news[0] : `${ordinal(rank)} · ${Season.record(s, s.team)}`, news ? news[1] : '');
   } else chip('#seasonChip', '');
+  // Franchise: your team and its record
+  const f = Season.load('franchise');
+  if (f && f.custom) {
+    $('#tileFranchiseSub').textContent = `${f.custom.city} ${f.custom.name}`;
+    const news = f.offseason ? ['🎓 Offseason: draft & free agency', 'gold'] : f.allStar && f.allStar.status === 'open' ? ['⭐ All-Star Weekend', 'hot'] : null;
+    chip('#franchiseChip', news ? news[0] : `Year ${f.year} · ${Season.record(f, f.team)}`, news ? news[1] : '');
+  } else { $('#tileFranchiseSub').textContent = 'Build your own team'; chip('#franchiseChip', ''); }
   // Draft: a run in progress
   const d = Draft.loadDraft();
   chip('#draftChip', d && !d.done ? (d.slot < Draft.SLOTS.length ? `Pick ${d.slot + 1} of ${Draft.SLOTS.length}` : `${d.run.wins} win${d.run.wins === 1 ? '' : 's'} in a row`) : '', d && !d.done && d.slot >= Draft.SLOTS.length ? 'gold' : '');
@@ -2314,11 +2422,13 @@ function cardHTML(c, teamIdx) {
 
 function openHub(kind, slot = 1) {
   if (kind === 'career') careerSlot = slot;
+  Franchise.restore();
   const s = Season.load(kind, slot);
-  if (!s) { if (kind === 'career') openCareerCreate(); else openSeasonNew('season'); return; }
+  if (!s) { if (kind === 'career') openCareerCreate(); else if (kind === 'franchise') openFranchiseNew(); else openSeasonNew('season'); return; }
+  if (kind === 'franchise') Franchise.apply(s);
   session = { kind, save: s };
   rememberLast(kind, slot);
-  hubTab = kind === 'career' ? 'upgrades' : 'standings';
+  hubTab = kind === 'career' ? 'upgrades' : kind === 'franchise' ? 'roster' : 'standings';
   maybeChampion(s) || maybeAwards(s) || (renderHub(), show('hub'));
 }
 
@@ -2412,7 +2522,7 @@ function renderHub() {
   const team = TEAMS[s.team];
   const table = Season.standings(s);
   const rank = table.findIndex((x) => x.team === s.team) + 1;
-  $('#hubTitle').textContent = kind === 'career' ? `My Career · Year ${s.year}` : `Season · Year ${s.year}`;
+  $('#hubTitle').textContent = kind === 'career' ? `My Career · Year ${s.year}` : kind === 'franchise' ? `Franchise · Year ${s.year}` : `Season · Year ${s.year}`;
   $('#hubSub').textContent = `${team.city} ${team.name} · ${Season.record(s, s.team)} · ${rank}${['st', 'nd', 'rd'][rank - 1] || 'th'} place · ${DIFFICULTY[s.diff].label} · ${s.q}-min quarters`;
   const chemV = Season.chemistry(s);
   const chemHTML = `<div class="chem" title="Grows with games and wins together; injuries set it back. Better chemistry means cleaner passes and better looks."><span>Team chemistry</span><div class="bar"><i style="width:${chemV}%"></i></div><b>${Math.round(chemV)} · ${Season.chemLabel(chemV)}</b></div>`;
@@ -2434,7 +2544,10 @@ function renderHub() {
   const ng = Season.nextGame(s);
   const nx = $('#hubNext');
   const hr = Season.healthReport(s);
-  if (ng) {
+  if (kind === 'franchise' && s.offseason) {
+    nx.innerHTML = offseasonHTML(s);
+    wireOffseason(s);
+  } else if (ng) {
     const h = TEAMS[ng.h], a = TEAMS[ng.a];
     const allStar = s.allStar && s.allStar.status === 'open' ? allStarHTML(s) : '';
     nx.innerHTML = `${allStar}<h4>${ng.stage}</h4><div class="mu"><span>${a.id}<small>${Season.record(s, ng.a)}</small></span><span style="color:var(--muted)">at</span><span>${h.id}<small>${Season.record(s, ng.h)}</small></span></div>
@@ -2463,11 +2576,15 @@ function renderHub() {
     const ch = s.playoffs && s.playoffs.champion != null ? TEAMS[s.playoffs.champion] : null;
     nx.innerHTML = `<h4>Season complete</h4><p style="margin:6px 0;font-size:14px">${ch ? `🏆 ${ch.city} ${ch.name} are champions.` : 'Your season is over.'}</p>
       <button class="primary" id="hubNextYear">Start Year ${s.year + 1}</button>`;
-    $('#hubNextYear').onclick = () => { session.save = Season.nextYear(s); sfx.select(); renderHub(); };
+    $('#hubNextYear').onclick = () => {
+      if (kind === 'franchise') { session.save = Franchise.startOffseason(s); Franchise.apply(session.save); hubTab = 'roster'; }
+      else session.save = Season.nextYear(s);
+      sfx.select(); renderHub();
+    };
   }
 
   // Tabs
-  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['badges', 'Badges'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ['tactics', 'Tactics'], ['kit', 'Kit'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
+  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['badges', 'Badges'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ...(kind === 'franchise' ? [['roster', 'Roster'], ['freeagents', 'Free Agents'], ['trade', 'Trades']] : []), ['tactics', 'Tactics'], ...(kind === 'franchise' ? [] : [['kit', 'Kit']]), ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
   $('#hubTabs').innerHTML = tabs.map(([k, l]) => `<button class="${k === hubTab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
   $$('#hubTabs button').forEach((b) => b.addEventListener('click', () => { hubTab = b.dataset.k; sfx.menu(); renderHub(); }));
   const body = $('#hubTab');
@@ -2530,6 +2647,12 @@ function renderHub() {
     body.innerHTML = `<p class="hint" style="text-align:left;margin:0 0 8px">Sponsors pay Rep Points every game you play and put their shoes on your player. One deal at a time; a first signing pays a bonus. Earn offers with milestones.</p><div class="spons">${Season.sponsorOffers(c).map((sp) =>
       `<div class="sp${sp.active ? ' on' : ''}${sp.open ? '' : ' locked'}"><div class="shoe" style="--u:${sp.shoes[0]};--s:${sp.shoes[1]}"></div><div><b>${esc(sp.name)}</b><small>${esc(sp.tag)} · +${sp.pay} Rep Points a game · ${sp.bonus} signing bonus</small><small>${sp.open ? (sp.active ? 'Your current deal' : (c.signed || []).includes(sp.id) ? 'Signed before: no new bonus' : 'Offer open') : `🔒 ${esc(sp.need)}`}</small></div>${sp.active ? '<em>Active</em>' : `<button data-sp="${sp.id}" ${sp.open ? '' : 'disabled'}>Sign</button>`}</div>`).join('')}</div>`;
     $$('#hubTab [data-sp]').forEach((b) => b.addEventListener('click', () => { const bonus = Season.signSponsor(s, b.dataset.sp); if (bonus === false) return; sfx.levelUp(); hud.toast('SIGNED', bonus ? `+${bonus} Rep Points signing bonus` : 'New shoes, same hustle', 3); renderHub(); }));
+  } else if (hubTab === 'roster' && kind === 'franchise') {
+    body.innerHTML = rosterHTML(s); wireFranchiseTab(s);
+  } else if (hubTab === 'freeagents' && kind === 'franchise') {
+    body.innerHTML = faHTML(s); wireFranchiseTab(s);
+  } else if (hubTab === 'trade' && kind === 'franchise') {
+    body.innerHTML = tradeHTML(s); wireFranchiseTab(s);
   } else if (hubTab === 'kit') {
     body.innerHTML = `<div style="display:flex;align-items:center;gap:14px;padding:6px 4px">${crest(team, 'crest')}<div><b>${team.city} ${team.name}</b><div class="hint" style="margin:2px 0 0;text-align:left">Change your colors, logo and shoes. Your players wear them in every game.</div></div></div><div class="row"><button id="hubKit" class="primary">Customize kit &amp; shoes</button></div>`;
     $('#hubKit').addEventListener('click', () => { sfx.menu(); openKit(team, () => { renderHub(); show('hub'); }); });
@@ -2559,7 +2682,7 @@ function renderHub() {
     };
   }
 }
-$('#hubBack').addEventListener('click', () => { sfx.menu(); renderHome(); if (session.kind === 'career') openSlots(); else show('menu'); });
+$('#hubBack').addEventListener('click', () => { sfx.menu(); renderHome(); if (session.kind === 'career') openSlots(); else show('menu'); });   // (renderHome puts the league back to normal)
 
 // ---------- Career slots (up to 3 players) ----------
 function openSlots() {
@@ -3454,7 +3577,7 @@ $('#cloudNow').addEventListener('click', async () => { sfx.menu(); await cloudPu
 function describeSave(key, v) {
   let s = null; try { s = JSON.parse(v); } catch { /* not readable */ }
   const slot = /career-(\d)/.exec(key);
-  const what = slot ? `Career slot ${slot[1]}` : key === 'pph-season' ? 'Season' : 'Draft';
+  const what = slot ? `Career slot ${slot[1]}` : key === 'pph-season' ? 'Season' : key === 'pph-franchise' ? 'Franchise' : 'Draft';
   if (!s) return what;
   if (key === 'pph-draft') return `${what}${s.wins != null ? ` · ${s.wins} wins` : ''}`;
   const team = TEAMS[s.team] ? TEAMS[s.team].name : '';

@@ -114,6 +114,7 @@
         <span class="t-title">My Career</span>
         <span class="t-sub" id="tileCareerSub"></span>
       </button>
+      <button class="tile franchise" id="tileFranchise"><span class="t-chip" id="franchiseChip" hidden></span><span class="t-icon">🏢</span><span class="t-title">Franchise</span><span class="t-sub" id="tileFranchiseSub">Build your own team</span></button>
       <div class="tile online" id="tileOnlineBox"><button type="button" class="tile-hit" id="tileOnline" aria-label="Online: play a friend"></button><span class="t-icon">⇄</span><span class="t-title">Online</span><span class="t-sub" id="tileOnlineSub">Play a friend</span>
         <button type="button" class="fr-chip" id="frChip" hidden><i class="pulse"></i><span class="fr-faces" id="frFaces"></span><b id="frCount"></b></button></div>
       <button class="tile season" id="tileSeason"><span class="t-chip" id="seasonChip" hidden></span><span class="t-icon">🏆</span><span class="t-title">Season</span><span class="t-sub" id="tileSeasonSub"></span></button>
@@ -620,6 +621,27 @@
   </div>
 
   <!-- New season -->
+  <!-- Franchise: create your team -->
+  <div id="franchiseNew" class="screen">
+    <h2>Create Your Franchise</h2>
+    <p class="hint">Your team joins the league in place of another team. You run everything: the roster, the salary cap, trades, the draft, year after year.</p>
+    <div class="fr-new">
+      <div class="fr-form">
+        <label>City<input type="text" id="fnCity" maxlength="16" placeholder="River City"></label>
+        <label>Team name<input type="text" id="fnName" maxlength="14" placeholder="Rockets"></label>
+        <label>Short code<input type="text" id="fnId" maxlength="3" placeholder="RCR"></label>
+        <label>Main colour</label><div class="swatches" id="fnPrimary"></div>
+        <label>Second colour</label><div class="swatches" id="fnSecondary"></div>
+        <label>Logo</label><div class="chips" id="fnSymbol"></div>
+        <label>Logo shape</label><div class="chips" id="fnShape"></div>
+        <label>Takes the place of<select id="fnReplace"></select></label>
+        <div class="row" style="justify-content:flex-start"><label>Difficulty<select id="fnDiff"></select></label><label>Quarters<select id="fnQ"><option value="2">2 min</option><option value="3">3 min</option><option value="5">5 min</option></select></label></div>
+      </div>
+      <div class="fr-preview" id="fnPreview"></div>
+    </div>
+    <div class="row"><button data-go="menu">Back</button><button class="primary" id="fnCreate">Create franchise</button></div>
+  </div>
+
   <div id="seasonNew" class="screen">
     <h2 id="snTitle">New Season</h2>
     <p class="hint">Pick your team. You'll play every other team once (<span class="seasonGames">15</span> games), then the top 4 make the playoffs.</p>

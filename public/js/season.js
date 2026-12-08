@@ -4,7 +4,7 @@ import { TEAMS } from './data.js';
 export const CAREER_SLOTS = 3;
 const N = TEAMS.length;
 // Seasons have one save; careers have three slots
-const keyFor = (kind, slot = 1) => (kind === 'career' ? `pph-career-${slot}` : 'pph-season');
+const keyFor = (kind, slot = 1) => (kind === 'career' ? `pph-career-${slot}` : kind === 'franchise' ? 'pph-franchise' : 'pph-season');
 
 // An older version kept a single career: move it into slot 1
 try {

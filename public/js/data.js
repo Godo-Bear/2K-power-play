@@ -93,3 +93,21 @@ export const DIFFICULTY = {
   allstar: { label: 'All-Star',    aiShot: 1.02, aiDef: 0.95, aiSteal: 1.0, greenWindow: 0.05, react: 0.2 },
   hof:     { label: 'Hall of Fame',aiShot: 1.12, aiDef: 1.1,  aiSteal: 1.25, greenWindow: 0.038, react: 0.12 },
 };
+
+// A new player at a position, around a target overall (used by the Franchise mode for free agents and rookies)
+export function makePlayer(pos, targetOvr, rnd = Math.random, extra = {}) {
+  const P = POSITIONS.find((x) => x.pos === pos) || POSITIONS[0];
+  const ratings = {};
+  for (const [k, b] of Object.entries(P.bias)) ratings[k] = clampRating(targetOvr - 12 + b + (rnd() - 0.5) * 12);
+  const vals = Object.values(ratings);
+  const ovr = clampRating(vals.reduce((a, b) => a + b, 0) / vals.length + 6);
+  return {
+    first: FIRST[Math.floor(rnd() * FIRST.length)], last: LAST[Math.floor(rnd() * LAST.length)], pos: P.pos, bench: false,
+    number: Math.floor(rnd() * 99), height: P.height + (rnd() - 0.5) * 0.08,
+    skin: SKIN[Math.floor(rnd() * SKIN.length)], hair: HAIR[Math.floor(rnd() * HAIR.length)], hairStyle: Math.floor(rnd() * 17),
+    headband: rnd() < 0.2, sleeve: rnd() < 0.35, ratings, ovr, ...extra,
+  };
+}
+export const POSITION_NAMES = POSITIONS.map((p) => p.pos);
+// Recompute a player's overall after his ratings change
+export function overallOf(ratings) { const v = Object.values(ratings); return clampRating(v.reduce((a, b) => a + b, 0) / v.length + 6); }
