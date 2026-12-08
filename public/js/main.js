@@ -25,6 +25,7 @@ import { attachLowerThirds, stopLowerThirds } from './lowerthirds.js';
 import { MoveLab, MOVES as LAB_MOVES, GROUPS as LAB_GROUPS } from './movelab.js';
 import * as Draft from './draft.js';
 import * as Pass from './pass.js';
+import * as Daily from './daily.js';
 import * as Moments from './moments.js';
 import { gameStory, quarterStory, pickReel } from './highlights.js';
 import { initFriends, openFriends, friendsBadge } from './friends.js';
@@ -470,8 +471,11 @@ function awardPass(g, winner) {
   if (g.opts.attract || g.opts.tutorial || g.opts.practice || g.passAwarded || (online && online.role === 'watch')) return '';
   g.passAwarded = true;
   const big = (g.reel || []).filter((e) => e.teamObj && e.teamObj.isUser && e.score >= 6).length;
-  const res = Pass.awardGame({ won: winner === g.user, pts: g.user.score, mode: session.kind, big, ranked: !!(online && online.ranked) });
-  const rows = res.parts.map(([k, v]) => `<li><span>${esc(k)}</span><b>+${v}</b></li>`).join('');
+  let daily = { parts: [], coins: 0, newly: [] };
+  try { daily = Daily.check(g, winner === g.user); } catch { /* a challenge problem must not block the results */ }
+  g.dailyDone = daily.newly;
+  const res = Pass.awardGame({ won: winner === g.user, pts: g.user.score, mode: session.kind, big, ranked: !!(online && online.ranked), extra: daily.parts, extraCoins: daily.coins });
+  const rows = res.parts.map(([k, v]) => `<li${/^(Daily|All 3)/.test(k) ? ' class="daily"' : ''}><span>${esc(k)}</span><b>+${v}</b></li>`).join('');
   const lv = res.after.level, up = lv > res.before.level;
   g.passResult = res;
   return `<div class="xpcard" data-from="${res.before.frac}" data-to="${res.after.frac}" data-ups="${lv - res.before.level}">
@@ -1647,7 +1651,9 @@ function dressBall(g) {
 }
 function hookFx(g) {
   dressBall(g);
+  g.tally = { dunks: 0 };
   g.on((type, d) => {
+    if (type === 'score' && d.kind === 'dunk' && d.team === g.user) g.tally.dunks++;
     // a picture of your team's big plays, for Moments
     if ((type === 'score' || type === 'block' || type === 'steal') && g === game && !g.opts.attract && g.reel && g.reel.length) {
       const e = g.reel[g.reel.length - 1];

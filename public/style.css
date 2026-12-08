@@ -1355,3 +1355,5 @@ div.tile:focus-within { border-color: var(--accent); }
 /* while playing: no text selection or drag ghosts, and no cursor while the mouse is locked to the game */
 body.in-game, body.in-game * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 body.mouse-locked { cursor: none; }
+.xp-parts li.daily { grid-column: 1 / -1; color: #ffe27a; font-weight: 700; }
+.xp-parts li.daily span::before { content: "✓ "; color: var(--green); }
