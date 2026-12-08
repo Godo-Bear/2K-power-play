@@ -244,6 +244,8 @@ function renderHome() {
   renderProfile();
   renderMomentsTile();
   refreshFriendsHome();
+  renderDaily();
+  renderChips();
   const careers = allCareers().sort((x, y) => Season.careerOvr(y.career) - Season.careerOvr(x.career));
   const c = careers[0];
   $('#tileCareerSub').textContent = c
@@ -500,6 +502,37 @@ function playXpCard(g) {
     }
   };
   setTimeout(step, 500);
+}
+
+// ---------- Home: daily challenges and the live chips on the tiles ----------
+function renderDaily() {
+  const st = Daily.status();
+  const h = Math.floor(st.msLeft / 3600000), m = Math.floor((st.msLeft % 3600000) / 60000);
+  $('#dlTimer').textContent = st.all ? 'All done · new ones in ' + (h ? `${h}h ${m}m` : `${m}m`) : `Resets in ${h ? `${h}h ${m}m` : `${m}m`}`;
+  $('#dlList').innerHTML = st.list.map((c) => {
+    const pct = c.done ? 100 : Math.min(100, Math.round(((c.best || 0) / Math.max(1, c.n)) * 100));
+    return `<li class="${c.done ? 'done' : ''}" title="${esc(c.text)} · +${Daily.XP_EACH} XP"><i>${c.done ? '✅' : c.icon}</i><span>${esc(c.text)}</span><span class="dl-bar"><em style="width:${pct}%"></em></span></li>`;
+  }).join('');
+}
+setInterval(() => { if (mode === 'menu' && shown() && shown().id === 'menu') renderDaily(); }, 30000);
+const ordinal = (n) => `${n}${['st', 'nd', 'rd'][((n + 90) % 100 - 10) % 10 - 1] || 'th'}`;
+function renderChips() {
+  const chip = (id, text, cls = '') => { const el = $(id); el.hidden = !text; el.textContent = text || ''; el.className = `t-chip${cls ? ` ${cls}` : ''}`; };
+  // My Career: the best career's rating and year, or news (All-Star break, awards)
+  const careers = allCareers();
+  const c = careers.slice().sort((x, y) => Season.careerOvr(y.career) - Season.careerOvr(x.career))[0];
+  const cNews = careers.find((x) => x.allStar && x.allStar.status === 'open') ? ['⭐ All-Star Weekend', 'hot'] : careers.find((x) => x.awards && !x.awardsShown) ? ['🏆 Awards are in', 'gold'] : null;
+  chip('#careerChip', cNews ? cNews[0] : c ? `${Season.careerOvr(c.career)} OVR · Year ${c.year}` : '', cNews ? cNews[1] : '');
+  // Season: where you stand
+  const s = Season.load('season');
+  if (s) {
+    const rank = Season.standings(s).findIndex((x) => x.team === s.team) + 1;
+    const news = s.allStar && s.allStar.status === 'open' ? ['⭐ All-Star Weekend', 'hot'] : s.awards && !s.awardsShown ? ['🏆 Awards are in', 'gold'] : null;
+    chip('#seasonChip', news ? news[0] : `${ordinal(rank)} · ${Season.record(s, s.team)}`, news ? news[1] : '');
+  } else chip('#seasonChip', '');
+  // Draft: a run in progress
+  const d = Draft.loadDraft();
+  chip('#draftChip', d && !d.done ? (d.slot < Draft.SLOTS.length ? `Pick ${d.slot + 1} of ${Draft.SLOTS.length}` : `${d.run.wins} win${d.run.wins === 1 ? '' : 's'} in a row`) : '', d && !d.done && d.slot >= Draft.SLOTS.length ? 'gold' : '');
 }
 
 // ---------- Home: best moments ----------

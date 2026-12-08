@@ -109,17 +109,18 @@
         <button type="button" class="hero-cont" id="heroContinue" hidden><span class="hc-art" id="hcArt"></span><span class="hc-txt"><small>Continue</small><b id="hcTitle"></b><em id="hcSub"></em></span><i aria-hidden="true">›</i></button>
       </div>
       <button class="tile career" id="tileCareer">
-        <span class="t-portrait" id="tileCareerArt"></span>
+        <span class="t-portrait" id="tileCareerArt"></span><span class="t-chip" id="careerChip" hidden></span>
         <span class="t-title">My Career</span>
         <span class="t-sub" id="tileCareerSub"></span>
       </button>
       <div class="tile online" id="tileOnlineBox"><button type="button" class="tile-hit" id="tileOnline" aria-label="Online: play a friend"></button><span class="t-icon">⇄</span><span class="t-title">Online</span><span class="t-sub" id="tileOnlineSub">Play a friend</span>
         <button type="button" class="fr-chip" id="frChip" hidden><i class="pulse"></i><span class="fr-faces" id="frFaces"></span><b id="frCount"></b></button></div>
-      <button class="tile season" id="tileSeason"><span class="t-icon">🏆</span><span class="t-title">Season</span><span class="t-sub" id="tileSeasonSub"></span></button>
+      <button class="tile season" id="tileSeason"><span class="t-chip" id="seasonChip" hidden></span><span class="t-icon">🏆</span><span class="t-title">Season</span><span class="t-sub" id="tileSeasonSub"></span></button>
       <button class="tile practice" id="tilePractice"><span class="t-icon">◎</span><span class="t-title">Practice</span><span class="t-sub">No clock, any team size</span></button>
-      <button class="tile draft" id="tileDraft"><span class="t-icon">✦</span><span class="t-title">Draft</span><span class="t-sub" id="tileDraftSub">Build a squad, win four in a row</span></button>
+      <button class="tile draft" id="tileDraft"><span class="t-chip" id="draftChip" hidden></span><span class="t-icon">✦</span><span class="t-title">Draft</span><span class="t-sub" id="tileDraftSub">Build a squad, win four in a row</span></button>
       <button class="tile contests" id="tileContests"><span class="t-icon">★</span><span class="t-title">Contests</span><span class="t-sub">3-point, dunks &amp; street</span></button>
       <button class="tile moments" id="tileMoments"><span class="mo-img" id="moImg"></span><span class="t-icon">🎬</span><span class="t-title">Moments</span><span class="t-sub" id="moSub">Your best plays land here</span></button>
+      <div class="tile daily" id="tileDaily"><span class="dl-head"><b>Daily challenges</b><small id="dlTimer"></small></span><ul class="dl-list" id="dlList"></ul></div>
       <button class="tile pass" id="tilePass">
         <span class="ps-lv"><small>Level</small><b id="psLv">1</b></span>
         <span class="ps-main"><span class="ps-top"><b>Power Pass</b><span id="psXp"></span></span><span class="ps-bar"><i id="psFill"></i></span></span>
