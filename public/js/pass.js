@@ -128,7 +128,7 @@ export function gameXP(info, s = load()) {
   if (info.won) parts.push(['Win', 40]);
   const pts = Math.min(60, Math.round((info.pts || 0) * 0.6));
   if (pts) parts.push(['Points scored', pts]);
-  if (['career', 'season', 'draft', 'online', 'street'].includes(info.mode)) parts.push([info.ranked ? 'Ranked game' : 'Mode bonus', info.ranked ? 40 : 20]);
+  if (['career', 'season', 'draft', 'online', 'street', 'allstar'].includes(info.mode)) parts.push([info.ranked ? 'Ranked game' : 'Mode bonus', info.ranked ? 40 : 20]);
   const hl = Math.min(3, info.big || 0);
   if (hl) parts.push([`Highlight play${hl > 1 ? 's' : ''}`, hl * 15]);
   if (info.won && s.day !== today()) parts.push(['First win of the day', 75]);

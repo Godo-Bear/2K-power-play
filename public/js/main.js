@@ -1066,6 +1066,7 @@ const hud = {
       if (g.simmed) extras += `<div class="pog"><span class="big">⏩</span><div><small>Simulated</small><b>Rest of the game</b><br><span>You were on the bench, so the rest was simmed</span></div></div>`;
       extras += recordSessionGame(g, winner);
       extras += recordDraftGame(g, winner);
+      extras += recordAllStarGame(g, winner);
       extras += awardPass(g, winner);
       if (!g.opts.attract && !(online && online.role === 'watch')) {
         const opp = g.other(g.user);
@@ -1077,7 +1078,7 @@ const hud = {
         <table><tr><th>Player</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>FG</th><th>3PT</th><th>FT</th><th>TO</th><th>PF</th></tr>
         ${everyone(t).map(statRow).join('')}
         </table></div>`).join('');
-      const inSession = !!session.save || session.kind === 'draft';
+      const inSession = !!session.save || session.kind === 'draft' || session.kind === 'allstar';
       $('#overReel').hidden = !pickReel(g.reel || [], 5).length;
       $('#overContinue').hidden = !inSession;
       $('#rematchBtn').hidden = inSession || !!online;
@@ -2115,7 +2116,7 @@ function openHub(kind, slot = 1) {
   session = { kind, save: s };
   rememberLast(kind, slot);
   hubTab = kind === 'career' ? 'upgrades' : 'standings';
-  maybeChampion(s) || (renderHub(), show('hub'));
+  maybeChampion(s) || maybeAwards(s) || (renderHub(), show('hub'));
 }
 
 function openSeasonNew(kind) {
@@ -2230,7 +2231,8 @@ function renderHub() {
   const hr = Season.healthReport(s);
   if (ng) {
     const h = TEAMS[ng.h], a = TEAMS[ng.a];
-    nx.innerHTML = `<h4>${ng.stage}</h4><div class="mu"><span>${a.id}<small>${Season.record(s, ng.a)}</small></span><span style="color:var(--muted)">at</span><span>${h.id}<small>${Season.record(s, ng.h)}</small></span></div>
+    const allStar = s.allStar && s.allStar.status === 'open' ? allStarHTML(s) : '';
+    nx.innerHTML = `${allStar}<h4>${ng.stage}</h4><div class="mu"><span>${a.id}<small>${Season.record(s, ng.a)}</small></span><span style="color:var(--muted)">at</span><span>${h.id}<small>${Season.record(s, ng.h)}</small></span></div>
       ${kind === 'career' ? `<div class="ctl-pick"><small>In games you control</small><div class="seg" id="hubControl">
         <button data-v="player" class="${s.control !== 'team' ? 'on' : ''}">Just my player</button>
         <button data-v="team" class="${s.control === 'team' ? 'on' : ''}">Whole team</button></div>
@@ -2238,14 +2240,19 @@ function renderHub() {
       ${healthHTML(s)}${offersHTML(s)}
       ${hr.meOut ? `<button class="primary" id="hubSim">Simulate (you are out)</button>` : `<button class="primary" id="hubPlay">Play Game</button><button id="hubSim">Simulate</button>${kind === 'career' && hr.tired.some((x) => x.isMe) ? '<button id="hubRest">Rest my player</button>' : ''}`}`;
     $$('#hubNext [data-sign]').forEach((b) => b.addEventListener('click', () => { if (Season.signOffer(s, b.dataset.sign)) { sfx.levelUp(); hud.toast('SIGNED', 'Starting from your next game', 3); renderHub(); } }));
-    if ($('#hubRest')) $('#hubRest').onclick = () => { Season.simUserGame(s, { rest: true }); sfx.menu(); session.lastSim = null; maybeChampion(s) || renderHub(); };
+    if ($('#hubRest')) $('#hubRest').onclick = () => { Season.simUserGame(s, { rest: true }); sfx.menu(); session.lastSim = null; maybeChampion(s) || maybeAwards(s) || renderHub(); };
     $$('#hubControl button').forEach((b) => b.addEventListener('click', () => { s.control = b.dataset.v; Season.save(s); sfx.menu(); renderHub(); }));
     if ($('#hubPlay')) $('#hubPlay').onclick = () => playHubGame();
+    if ($('#asPlay')) {
+      $('#asPlay').onclick = () => playAllStar(s, kind);
+      $('#asContest').onclick = () => { sfx.select(); renderContestsHome(); show('contests'); };
+      $('#asSkip').onclick = () => { s.allStar = { status: 'skipped' }; Season.save(s); sfx.menu(); renderHub(); };
+    }
     $('#hubSim').onclick = () => {
       const r = Season.simUserGame(s);
       sfx.menu();
       if (r && r.line) { const home = r.h === s.team; session.lastSim = { ...r, us: home ? r.hs : r.as, them: home ? r.as : r.hs, opp: TEAMS[home ? r.a : r.h] }; }
-      maybeChampion(s) || renderHub();
+      maybeChampion(s) || maybeAwards(s) || renderHub();
     };
   } else {
     const ch = s.playoffs && s.playoffs.champion != null ? TEAMS[s.playoffs.champion] : null;
@@ -2255,7 +2262,7 @@ function renderHub() {
   }
 
   // Tabs
-  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ['tactics', 'Tactics'], ['kit', 'Kit'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ['options', 'Options']];
+  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ['tactics', 'Tactics'], ['kit', 'Kit'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
   $('#hubTabs').innerHTML = tabs.map(([k, l]) => `<button class="${k === hubTab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
   $$('#hubTabs button').forEach((b) => b.addEventListener('click', () => { hubTab = b.dataset.k; sfx.menu(); renderHub(); }));
   const body = $('#hubTab');
@@ -2277,6 +2284,8 @@ function renderHub() {
     body.innerHTML = rows.length ? `<table class="lg"><tr><th>Pos</th><th>Player</th><th>GP</th><th>PPG</th><th>RPG</th><th>APG</th><th>SPG</th><th>BPG</th><th>FG%</th><th>3P%</th></tr>${rows.map((r) =>
       `<tr><td>${r.pos}</td><td>${esc(r.name)}</td><td>${r.gp}</td><td>${avg(r.pts, r.gp)}</td><td>${avg(r.reb, r.gp)}</td><td>${avg(r.ast, r.gp)}</td><td>${avg(r.stl, r.gp)}</td><td>${avg(r.blk, r.gp)}</td><td>${r.fga ? Math.round(r.fgm / r.fga * 100) : 0}</td><td>${r.tpa ? Math.round(r.tpm / r.tpa * 100) : 0}</td></tr>`).join('')}</table>`
       : '<p class="hint">Play a game to see your team\'s stats. Simulated games don\'t record player stats.</p>';
+  } else if (hubTab === 'awards') {
+    body.innerHTML = awardsHTML(s);
   } else if (hubTab === 'playoffs') {
     const p = s.playoffs;
     if (!p) body.innerHTML = `<p class="hint">The playoffs start after game ${s.schedule.length}. The top 4 teams qualify: 1 vs 4 and 2 vs 3 in best-of-${Season.SERIES.semi} semifinals, then a best-of-${Season.SERIES.final} final. The higher seed has home court (games 1, 2, 5 and 7).</p>`;
@@ -2767,6 +2776,72 @@ function recordSessionGame(g, winner) {
   return `<div class="reward"><span class="grade">${r.grade}</span><div><small>Your game grade</small><b>${me.stats.pts} PTS · ${me.stats.reb} REB · ${me.stats.ast} AST</b><br><span class="rp">+${r.rp} Rep Points${r.pay ? ` (incl. +${r.pay} sponsor)` : ``}</span></div></div>`;
 }
 
+// ---------- Season awards and the All-Star break ----------
+const AWARD_NAME = { mvp: 'Most Valuable Player', dpoy: 'Defensive Player of the Year', sixth: 'Sixth Man of the Year', scoring: 'Scoring Title', first: 'All-League First Team' };
+const AWARD_ICON = { mvp: '🏆', dpoy: '🛡️', sixth: '⚡', scoring: '🎯', first: '⭐' };
+function awardsHTML(s) {
+  const a = s.awards;
+  if (!a) return '<p class="hint">Awards are given when the regular season ends.</p>';
+  const mineTeam = (x) => x && x.team === s.team;
+  const card = (k, x, i) => (x ? `<div class="aw-card${x.isMe ? ' me' : mineTeam(x) ? ' ours' : ''}" style="--i:${i}"><span class="aw-ico">${AWARD_ICON[k]}</span><small>${AWARD_NAME[k]}</small><b>${esc(x.name)}</b><em>${esc(TEAMS[x.team].city)} ${esc(TEAMS[x.team].name)}</em><span class="aw-line">${esc(x.line)}</span>${x.isMe ? `<i class="aw-you">YOU · +${Season.AWARD_RP[k]} RP</i>` : ''}</div>` : '');
+  const first = a.first.map((x) => `<li class="${x.isMe ? 'me' : mineTeam(x) ? 'ours' : ''}"><span>${x.pos}</span><b>${esc(x.name)}</b><em>${TEAMS[x.team].id}</em><small>${esc(x.line)}</small></li>`).join('');
+  const career = s.career && (s.career.awards || []).length
+    ? `<div class="aw-career"><h4>Your trophy case</h4>${s.career.awards.map((x) => `<span>${AWARD_ICON[x.award]} ${AWARD_NAME[x.award]} · Year ${x.year}</span>`).join('')}</div>` : '';
+  return `<div class="aw-grid">${['mvp', 'dpoy', 'sixth', 'scoring'].map((k, i) => card(k, a[k], i)).join('')}</div>
+    <div class="aw-first"><h4>⭐ All-League First Team${a.first.some((x) => x.isMe) ? ` <i class="aw-you">YOU · +${Season.AWARD_RP.first} RP</i>` : ''}</h4><ol>${first}</ol></div>${career}`;
+}
+// Shown once, when the hub opens after the regular season
+function maybeAwards(s) {
+  if (!s.awards || s.awardsShown) return false;
+  s.awardsShown = true; Season.save(s);
+  $('#awTitle').textContent = `Year ${s.year} Awards`;
+  $('#awSub').textContent = s.awards.mine && s.awards.mine.length ? `You won ${s.awards.mine.length} award${s.awards.mine.length > 1 ? 's' : ''}! +${s.awards.rp} Rep Points` : 'The best of the regular season. The playoffs start now.';
+  $('#awBody').innerHTML = awardsHTML(s);
+  if (s.awards.mine && s.awards.mine.length) { sfx.levelUp(); if (fx) fx.celebrate(['#ffd60a', '#ffffff', TEAMS[s.team].primary, TEAMS[s.team].accent]); }
+  show('awardsScreen');
+  return true;
+}
+$('#awOk').addEventListener('click', () => { sfx.menu(); renderHub(); show('hub'); });
+
+// The All-Star break card in the hub
+function allStarHTML(s) {
+  const T = Season.allStarTeams(s);
+  const mine = Season.confOf(s.team) === 'east' ? T.east : T.west;
+  const meIn = !!s.career && mine.roster.some((p) => p.isMe);
+  const ours = mine.roster.filter((p) => p.fromTeam === TEAMS[s.team].id).length;
+  const list = (t) => t.roster.slice(0, 5).map((p) => `<span class="${p.isMe ? 'me' : ''}">${p.pos} ${esc(p.first[0])}. ${esc(p.last)} <small>${p.fromTeam}</small></span>`).join('');
+  return `<div class="as-card"><div class="as-stars" aria-hidden="true"></div><h4>⭐ All-Star Weekend</h4>
+    <p>${meIn ? `<b class="as-you">You made the All-Star team!</b> ` : ''}${ours ? `${ours} of your team${s.career ? "'s players" : "'s players"} ${ours === 1 ? 'was' : 'were'} picked for the ${mine.city}.` : `None of your team made it this year.`}</p>
+    <div class="as-teams"><div style="--tc:${T.east.primary}"><b>East</b>${list(T.east)}</div><div style="--tc:${T.west.primary}"><b>West</b>${list(T.west)}</div></div>
+    <div class="row"><button class="primary" id="asPlay">Play the All-Star Game</button><button id="asContest">3-Point &amp; Dunk Contests</button><button id="asSkip">Skip the break</button></div></div>`;
+}
+function playAllStar(s, kind) {
+  const T = Season.allStarTeams(s);
+  const east = Season.confOf(s.team) === 'east';
+  const mine = east ? T.east : T.west;
+  const meIdx = mine.roster.findIndex((p) => p.isMe);
+  const solo = !!s.career && s.control !== 'team' && meIdx >= 0 && meIdx < 5;
+  session = { kind: 'allstar', save: null, allstar: { kind, slot: s.slot || 1 } };
+  initAudio(); sfx.select();
+  launch({ home: T.east, away: T.west, userSide: east ? 'home' : 'away', diff: s.diff, q: s.q, lock: solo ? meIdx : -1, strictLock: solo, stage: `All-Star Game · Year ${s.year}` });
+}
+// After the All-Star Game: the result and its MVP go into the season; a career player is paid for playing (more as MVP)
+function recordAllStarGame(g, winner) {
+  if (session.kind !== 'allstar' || g.recorded) return '';
+  g.recorded = true;
+  const { kind, slot } = session.allstar;
+  const s = Season.load(kind, slot);
+  if (!s) return '';
+  const val = (p) => p.stats.pts + p.stats.reb * 1.2 + p.stats.ast * 1.5 + p.stats.stl * 2 + p.stats.blk * 2 - p.stats.to;
+  const mvp = everyone(winner).sort((a, b) => val(b) - val(a))[0];
+  s.allStar = { status: 'done', winner: winner.data.city, score: `${g.away.data.city} ${g.away.score} – ${g.home.score} ${g.home.data.city}`, mvp: `${mvp.data.first} ${mvp.data.last}` };
+  let rp = 0;
+  if (s.career && everyone(g.user).some((p) => p.data.isMe)) { rp = 60 + (mvp.data.isMe ? 100 : 0); s.career.rp += rp; s.career.earned = (s.career.earned || 0) + rp; if (mvp.data.isMe) s.career.awards = [...(s.career.awards || []), { year: s.year, award: 'asmvp' }]; }
+  Season.save(s);
+  return `<div class="pog"><span class="big">⭐</span><div><small>All-Star Game MVP</small><b>${esc(mvp.data.first)} ${esc(mvp.data.last)}</b><br><span>${mvp.stats.pts} PTS · ${mvp.stats.reb} REB · ${mvp.stats.ast} AST${rp ? ` · +${rp} Rep Points` : ''}</span></div></div>`;
+}
+AWARD_NAME.asmvp = 'All-Star Game MVP'; AWARD_ICON.asmvp = '⭐';
+
 function afterSessionGame() {
   const kind = session.kind, s = session.save;
   endGameObjects();
@@ -2774,8 +2849,9 @@ function afterSessionGame() {
   startAttract();
   musicMaybe();
   if (kind === 'draft') { renderHome(); renderDraft(); show('draft'); return; }
+  if (kind === 'allstar') { openHub(session.allstar.kind, session.allstar.slot); return; }
   hubTab = kind === 'career' ? 'upgrades' : 'standings';
-  maybeChampion(s) || (renderHub(), show('hub'));
+  maybeChampion(s) || maybeAwards(s) || (renderHub(), show('hub'));
 }
 
 // Show the champion screen once per season. Returns true if it was shown.

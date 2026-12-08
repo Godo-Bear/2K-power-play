@@ -132,6 +132,7 @@ export function nextGame(s) {
 }
 
 function startPlayoffs(s) {
+  try { s.awards = computeAwards(s); s.awardsShown = false; } catch { s.awards = null; }
   const top = standings(s).slice(0, 4).map((x) => x.team);
   s.playoffs = { seeds: top, semis: [mkSeries(top[0], top[3], SERIES.semi), mkSeries(top[1], top[2], SERIES.semi)], final: null, champion: null };
   advancePlayoffs(s);
@@ -163,6 +164,7 @@ export function recordGame(s, hs, as, boxScore = null) {
       if (g.h === s.team || g.a === s.team) { g.hs = hs; g.as = as; } else simScore(s, g);
     }
     s.round++;
+    if (s.round === ALLSTAR_ROUND && !s.allStar) s.allStar = { status: 'open' };   // the All-Star break
     s.offers = [];                                   // free agency closes once the season is under way
     if (regularSeasonDone(s)) startPlayoffs(s);
   } else if (s.playoffs && s.playoffs.champion == null) {
@@ -522,4 +524,104 @@ export function nextYear(s) {
   n.signings = s.signings || [];
   makeOffers(n);
   return n;
+}
+
+// ---------- The whole league: season lines, awards and the All-Star game ----------
+// Your team's players have real box scores (from games you played). Everyone else gets a believable line built from
+// their ratings and their team's real scoring this season (simulated games give team scores only), so the awards
+// race is fair: the numbers are on the same scale as the games you play.
+const strHash = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const jitter = (key, salt) => 0.88 + ((strHash(`${key}|${salt}`) % 1000) / 1000) * 0.24;   // 0.88 .. 1.12, fixed per player and season
+const teamDataOf = (s, idx) => (idx === s.team ? withSignings(s, s.career ? careerTeamData(s) : TEAMS[idx]) : s.career ? scaledTeam(idx, s.year) : TEAMS[idx]);
+export function leagueLines(s) {
+  const table = standings(s);
+  const out = [];
+  for (let idx = 0; idx < N; idx++) {
+    const rec = table.find((x) => x.team === idx);
+    const gp = rec.w + rec.l;
+    const ppgTeam = gp ? rec.pf / gp : s.q * 4 * 5.4;
+    const td = teamDataOf(s, idx);
+    const R = (p, k) => (p.ratings && p.ratings[k]) || 60;
+    const share = (p, f) => (p.bench ? 0.38 : 1) * Math.max(0.15, f(p));
+    const roster = td.roster;
+    const w = {
+      pts: roster.map((p) => share(p, (q) => ((R(q, 'three') + R(q, 'mid') + R(q, 'inside')) / 3 - 52) / 30)),
+      reb: roster.map((p) => share(p, (q) => (R(q, 'reb') - 45) / 35)),
+      ast: roster.map((p) => share(p, (q) => (R(q, 'pass') - 45) / 35)),
+      stl: roster.map((p) => share(p, (q) => (R(q, 'steal') - 45) / 35)),
+      blk: roster.map((p) => share(p, (q) => (R(q, 'block') - 45) / 35)),
+    };
+    const tot = Object.fromEntries(Object.entries(w).map(([k, a]) => [k, a.reduce((x, y) => x + y, 0) || 1]));
+    const per = { pts: ppgTeam, reb: ppgTeam * 0.42, ast: ppgTeam * 0.22, stl: ppgTeam * 0.06, blk: ppgTeam * 0.05 };
+    roster.forEach((p, i) => {
+      const key = playerKey(p);
+      const real = idx === s.team && s.stats[key] && s.stats[key].gp > 0 ? s.stats[key] : null;
+      const line = { key, name: `${p.first} ${p.last}`, pos: p.pos, team: idx, bench: !!p.bench, ovr: p.ovr || 70, def: R(p, 'def'), isMe: !!p.isMe, gp: real ? real.gp : gp, data: p, real: !!real };
+      for (const k of ['pts', 'reb', 'ast', 'stl', 'blk']) line[k] = real ? real[k] / real.gp : (per[k] * w[k][i] / tot[k]) * jitter(key, `${s.year}${k}`);
+      out.push(line);
+    });
+  }
+  return out;
+}
+const impact = (x) => x.pts + 1.1 * x.reb + 1.4 * x.ast + 2 * (x.stl + x.blk);
+
+// Awards, decided when the regular season ends. Rep Points for the career player who wins one.
+export const AWARD_RP = { mvp: 150, dpoy: 100, sixth: 75, scoring: 60, first: 50 };
+export function computeAwards(s) {
+  const L = leagueLines(s).filter((x) => x.gp > 0);
+  if (!L.length) return null;
+  const table = standings(s);
+  const winPct = (idx) => { const r = table.find((x) => x.team === idx); return r.w + r.l ? r.w / (r.w + r.l) : 0.5; };
+  const best = (list, f) => list.slice().sort((a, b) => f(b) - f(a))[0];
+  const pack = (x) => x && { key: x.key, name: x.name, pos: x.pos, team: x.team, isMe: x.isMe, line: `${x.pts.toFixed(1)} PTS · ${x.reb.toFixed(1)} REB · ${x.ast.toFixed(1)} AST` };
+  const mvp = best(L, (x) => impact(x) * (0.75 + 0.5 * winPct(x.team)));
+  const dpoy = best(L, (x) => 2.6 * (x.stl + x.blk) + 0.35 * x.reb + (x.def - 70) * 0.06);
+  const sixth = best(L.filter((x) => x.bench), impact);
+  const scoring = best(L, (x) => x.pts);
+  // First team: two guards, two forwards and a center
+  const first = [];
+  const pick = (pos, n) => L.filter((x) => pos.includes(x.pos) && !first.includes(x)).sort((a, b) => impact(b) * (0.8 + 0.4 * winPct(b.team)) - impact(a) * (0.8 + 0.4 * winPct(a.team))).slice(0, n).forEach((x) => first.push(x));
+  pick(['PG', 'SG'], 2); pick(['SF', 'PF'], 2); pick(['C'], 1);
+  const a = { year: s.year, mvp: pack(mvp), dpoy: pack(dpoy), sixth: pack(sixth), scoring: { ...pack(scoring), line: `${scoring.pts.toFixed(1)} points a game` }, first: first.map(pack) };
+  if (s.career) {
+    const won = [];
+    for (const k of ['mvp', 'dpoy', 'sixth', 'scoring']) if (a[k] && a[k].isMe) won.push(k);
+    if (a.first.some((x) => x.isMe)) won.push('first');
+    const rp = won.reduce((t, k) => t + AWARD_RP[k], 0);
+    s.career.rp += rp; s.career.earned = (s.career.earned || 0) + rp;
+    s.career.awards = [...(s.career.awards || []), ...won.map((k) => ({ year: s.year, award: k }))];
+    a.mine = won; a.rp = rp;
+  }
+  return a;
+}
+
+// The All-Star break comes halfway through the season: East (the first eight teams) against West (the other eight)
+export const ALLSTAR_ROUND = Math.floor(SEASON_GAMES / 2);
+const CONF = { east: { id: 'EST', city: 'East', name: 'All-Stars', primary: '#1d4ed8', secondary: '#f8fafc', accent: '#ef4444' },
+  west: { id: 'WST', city: 'West', name: 'All-Stars', primary: '#dc2626', secondary: '#f8fafc', accent: '#1d4ed8' } };
+export const confOf = (idx) => (idx < N / 2 ? 'east' : 'west');
+export function allStarTeams(s) {
+  const table = standings(s);
+  const winPct = (idx) => { const r = table.find((x) => x.team === idx); return r.w + r.l ? r.w / (r.w + r.l) : 0.5; };
+  const L = leagueLines(s);
+  const score = (x) => impact(x) * (0.85 + 0.3 * winPct(x.team)) + x.ovr * 0.12 + (x.isMe ? 1.5 : 0);
+  const make = (conf) => {
+    const pool = L.filter((x) => confOf(x.team) === conf).sort((a, b) => score(b) - score(a));
+    const picked = [];
+    const take = (pos, n) => pool.filter((x) => pos.includes(x.pos) && !picked.includes(x)).slice(0, n).forEach((x) => picked.push(x));
+    take(['PG', 'SG'], 2); take(['SF', 'PF'], 2); take(['C'], 1);              // the starters
+    pool.filter((x) => !picked.includes(x)).slice(0, 5).forEach((x) => picked.push(x));   // the best five left
+    // a career player who made it starts (in place of the starter in his spot)
+    const me = picked.findIndex((x) => x.isMe);
+    if (me >= 5) {
+      const grp = ['PG', 'SG'].includes(picked[me].pos) ? ['PG', 'SG'] : ['SF', 'PF'].includes(picked[me].pos) ? ['SF', 'PF'] : ['C'];
+      const st = picked.slice(0, 5).findIndex((x) => grp.includes(x.pos));
+      const j = st >= 0 ? st : 4;
+      [picked[j], picked[me]] = [picked[me], picked[j]];
+    }
+    const roster = picked.map((x, i) => ({ ...x.data, bench: i >= 5, fromTeam: TEAMS[x.team].id }));
+    const ovr = Math.round(roster.slice(0, 5).reduce((t, p) => t + (p.ovr || 80), 0) / 5);
+    return { ...CONF[conf], ovr, logo: { symbol: '★', shape: 'circle' }, roster, homeStyle: 'color' };
+  };
+  return { east: make('east'), west: make('west') };
 }
