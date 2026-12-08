@@ -982,9 +982,17 @@ function bodyLayer(player, dt, state, speed, ctx, yaw, model) {
   const side = _bv3.crossVectors(UP, fw).normalize();          // bending about this axis tips the chest forward
   const top = model;
   const parts = [0.38, 0.34, 0.28];
+  // Contact: the chest is knocked away from the hit and twists a little, then recovers
+  let hitBack = 0, hitSide = 0;
+  if (ctx.bumpT > 0) {
+    const e = Math.sin(Math.min(1, ctx.bumpT / 0.42) * Math.PI) * (ctx.bumpAmt || 0.5);
+    hitBack = (ctx.bumpX * fw.x + ctx.bumpZ * fw.z) * 0.42 * e;           // pushed backwards: lean back (a negative bend)
+    hitSide = (ctx.bumpX * side.x + ctx.bumpZ * side.z) * 0.34 * e;       // pushed sideways: tip over to that side
+  }
   r.spine.forEach((bone, i) => {
     refreshDown(top, bone);
-    _bq.setFromAxisAngle(side, player.bendS * (parts[i] || 0.3));
+    _bq.setFromAxisAngle(side, (player.bendS + hitBack) * (parts[i] || 0.3));
+    if (hitSide) _bq.premultiply(_bq2.setFromAxisAngle(fw, -hitSide * (parts[i] || 0.3)));
     if (i === r.spine.length - 1 && player.twistS) _bq.premultiply(_bq2.setFromAxisAngle(UP, player.twistS));
     rotateWorld(bone, _bq);
   });
@@ -1131,6 +1139,9 @@ function choosePose(p, state, ctx) {
   } else if (ctx.pumpT > 0) {
     // Pump fake: the ball goes up as if to shoot, then comes back down
     both([0.2, 0.5, 0.82], [-0.14, 0.97, 0.12]);
+  } else if (state === 'celebrate' && ctx.andOneT > 0) {
+    const f = Math.sin((ctx.t || 0) * 9) * 0.08;
+    both([0.85, 0.15 + f, 0.1], [0.25, 0.9, -0.2]);                           // the and-one flex
   } else if (state === 'celebrate') {
     const w = Math.sin((ctx.t || 0) * 7);
     out.aL = [[0.45, 0.9 + 0.1 * w, 0.1], [0.3, 0.95, 0.1]]; out.aR = [[-0.45, 0.9 - 0.1 * w, 0.1], [-0.3, 0.95, 0.1]];
@@ -1162,6 +1173,11 @@ function choosePose(p, state, ctx) {
       other = [[-hs * 0.62, -0.62, 0.3], [-hs * 0.25, -0.25, 0.92]];
     }
     if (hs > 0) { out.aL = ballArm; out.aR = other; } else { out.aR = ballArm; out.aL = other; }
+  } else if (ctx.andOneT > 0 && !ctx.hasBall && !ctx.airborne) {
+    const f = Math.sin((ctx.t || 0) * 9) * 0.08;
+    both([0.85, 0.15 + f, 0.1], [0.25, 0.9, -0.2]);                           // the and-one flex
+  } else if (ctx.bumpT > 0.12 && !ctx.hasBall && !ctx.airborne) {
+    both([0.7, -0.2, 0.25], [0.45, 0.25, 0.5]);                                // arms out to keep his balance
   } else if (ctx.restPose === 'ready') {
     both([0.32, -0.45, 0.6], [0.08, 0.55, 0.82]);                              // hands up at the chest, ready for the pass
   } else if (ctx.restPose === 'hips') {

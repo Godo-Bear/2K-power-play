@@ -791,6 +791,13 @@ export class Game {
     this.emit('shot', { player: p, kind: p.state, label, user: isUser });
     this.launchShot(p, made, pts, p.state, airball);
     b.shot.fouled = fouled;
+    if (fouled) {
+      const n = tmp.set(p.pos.x - fouled.pos.x, 0, p.pos.z - fouled.pos.z);
+      const l = n.length() || 1;
+      this.bump(p, n.x / l, n.z / l, 0.9);         // he takes the hit
+      this.bump(fouled, -n.x / l, -n.z / l, 0.4);
+      if (this.ctl(p) || this.ctl(fouled)) sfx.bump();
+    }
   }
 
   launchShot(p, made, pts, kind, airball) {
@@ -1518,6 +1525,7 @@ export class Game {
     if (shot.fouled) {
       this.recordFoul(shot.fouled, p, 'SHOOTING FOUL');
       this.hud.feedback('AND ONE!', '#ffd60a');
+      p.andOneT = 1.4;                              // and lets everyone know about it
       this.startFreeThrows(p, 1);
       return;
     }
@@ -1658,6 +1666,8 @@ export class Game {
     if (this.officials) this.officials.update(dt);
     for (const p of (this.replayActors || this.allPlayers)) {
       const hasBall = this.ball.holder === p;
+      if (p.bumpT > 0) p.bumpT = Math.max(0, p.bumpT - dt);
+      if (p.andOneT > 0) p.andOneT = Math.max(0, p.andOneT - dt);
       p.animate(dt, {
         hasBall,
         dribble: hasBall && p.state === 'idle',
@@ -1678,7 +1688,7 @@ export class Game {
         ballPos: this.ball.pos, ballSide: (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1),
         style: p.shotStyle, move: (p.moveT || 0) > 0 ? p.moveName : null,
         spin: (p.spinT || 0) > 0 ? (1 - p.spinT / 0.45) * (p.spinDir || 1) : 0,
-        pumpT: p.pumpT || 0, postT: p.postT || 0, boxT: p.boxT || 0,
+        pumpT: p.pumpT || 0, postT: p.postT || 0, boxT: p.boxT || 0, bumpT: p.bumpT || 0, bumpX: p.bumpX || 0, bumpZ: p.bumpZ || 0, bumpAmt: p.bumpAmt || 0, andOneT: p.andOneT || 0,
         passT: p.passT || 0, passStyle: p.passStyle, passLocal: p.passLocal, actionT: p.actionT, stealStyle: p.stealStyle,
         // motion-captured jump shot and dribble (not during replays or on an online guest, where the ball is not simulated here)
         overlays: !this.guest && !this.replay && !this.replayActors, dribblePhase: hasBall ? this.ball.dribblePhase : null, meterIdeal: METER_TIME * METER_TARGET,
@@ -1845,6 +1855,7 @@ export class Game {
         const min = a.team === c.team ? 0.85 : 0.62;
         if (d < min && d > 1e-4) {
           if (this.checkContactFoul(a, c)) return;
+          if (a.team !== c.team) this.bodyContact(a, c, dx / d, dz / d);
           const push = (min - d) / 2;
           const nx = dx / d, nz = dz / d;
           a.pos.x -= nx * push; a.pos.z -= nz * push;
@@ -1852,6 +1863,32 @@ export class Game {
         }
       }
     }
+  }
+
+  // Bodies meeting on a drive: both players feel it. The driver is slowed and knocked off his line, the defender
+  // is rocked back; the stronger, heavier player gives less ground. (A foul, if any, is decided just before this.)
+  bump(p, nx, nz, amount) {
+    p.bumpT = 0.42; p.bumpX = nx; p.bumpZ = nz; p.bumpAmt = Math.min(1, amount);
+  }
+  bodyContact(a, c, nx, nz) {
+    if (this.state !== 'live') return;
+    const h = this.ball.holder, driver = h === a || h === c ? h : null;
+    if (!driver || driver.state !== 'idle' || driver.airborne) return;
+    const def = driver === a ? c : a;
+    const hs = Math.hypot(driver.vel.x, driver.vel.z);
+    if (hs < 3 || (driver.bumpCd || 0) > this.time) return;
+    driver.bumpCd = this.time + 0.9;
+    const mass = (q) => q.data.height * 40 + (q.r.inside + q.r.def) * 0.25;
+    const mD = mass(driver), mF = mass(def), tot = mD + mF;
+    // the unit vector from the driver to the defender
+    const sx = def === c ? nx : -nx, sz = def === c ? nz : -nz;
+    const k = Math.min(1, hs / 7);
+    this.bump(def, sx, sz, k * (mD / tot) * 1.6);            // the defender is rocked back
+    this.bump(driver, -sx, -sz, k * (mF / tot) * 1.4);       // the driver bounces off
+    def.pos.x += sx * 0.12 * k * (mD / tot); def.pos.z += sz * 0.12 * k * (mD / tot);
+    driver.vel.multiplyScalar(0.55 + 0.25 * (mD / tot));     // he loses a step
+    if (this.ctl(driver) || this.ctl(def)) sfx.bump();
+    this.emit('bump', { player: driver, victim: def, k });
   }
 
   // Collisions between a driving ball handler and a defender can draw a charge or a blocking foul
@@ -1886,6 +1923,17 @@ export class Game {
         const hp = this.hoopOf(p.team), tw = tmp.set(hp.x - p.pos.x, 0, -p.pos.z).normalize();
         p.desired.set(tw.x * 0.5, 0, tw.z * 0.5);          // back him down toward the rim
         p.postWas = true;
+        // Bang: every half second or so he drops a shoulder into his man, who is knocked back toward the rim
+        const { p: d, d: dd } = this.nearestDefender(p);
+        if (d && dd < 1.25 && this.time > (p.bangAt || 0)) {
+          p.bangAt = this.time + 0.42 + Math.random() * 0.2;
+          const str = (p.r.inside + p.data.height * 30) - (d.r.def + d.data.height * 30);
+          const k = Math.max(0.25, Math.min(1, 0.6 + str / 60));
+          d.pos.x += tw.x * 0.16 * k; d.pos.z += tw.z * 0.16 * k;
+          this.bump(d, tw.x, tw.z, 0.55 * k + 0.2);
+          this.bump(p, -tw.x, -tw.z, 0.35);
+          if (this.ctl(p) || this.ctl(d)) sfx.bump();
+        }
       }
     } else if (p.postWas) {
       p.postWas = false;

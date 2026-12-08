@@ -79,6 +79,7 @@ export const sfx = {
   pass() { noiseBurst(0.07, 1200, 'bandpass', 0.15); },
   swipe() { noiseBurst(0.16, 3000, 'bandpass', 0.24, 1.3); tone(950, 0.12, 'sine', 0.04, 420); },
   catch() { tone(140, 0.06, 'sine', 0.3, 80); },
+  bump() { tone(70, 0.16, 'sine', 0.35, 45); noiseBurst(0.09, 380, 'lowpass', 0.22); },
   squeak() { tone(2400 + Math.random() * 900, 0.08, 'sine', 0.05, 3200); },
   whistle() { tone(2900, 0.5, 'sine', 0.12); tone(3050, 0.5, 'sine', 0.08); },
   buzzer() { tone(196, 1.1, 'sawtooth', 0.18); tone(198, 1.1, 'square', 0.08); },
