@@ -911,7 +911,7 @@ export class Game {
 
   pickPassTarget(p, dirX, dirZ) {
     const mates = p.team.players.filter((q) => q !== p);
-    const dl = Math.hypot(dirX, dirZ);
+    const dl = this.simple && p.team === this.user ? 0 : Math.hypot(dirX, dirZ);
     if (dl < 0.2) {
       // no direction: most open teammate weighted by distance
       let best = null, bs = -1e9;
@@ -2001,7 +2001,11 @@ export class Game {
           m.result = null;
           m.hideT = undefined;
           if (this.inputOf(p).pressed.pass && p.actionT < METER_TIME * 0.85 && p.actionT > 0.04) { this.pumpFake(p); return; }
-          if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseShot(p);
+          if (this.simple && p.team === this.user && !this.opts.versus) {
+            // Simple controls: the release happens on its own, close to the ideal moment
+            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.diff.greenWindow * METER_TIME * 2.4;
+            if (p.actionT >= p.simpleAt) { p.simpleAt = null; this.releaseShot(p); }
+          } else if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseShot(p);
         }
       } else if (!p.released && p.actionT / METER_TIME >= p.aiRelease) this.releaseShot(p);
       if (p.released && !p.airborne) { p.state = 'idle'; p.faceTarget = null; }
@@ -2017,7 +2021,10 @@ export class Game {
           m.win = this.diff.greenWindow * 1.2;
           m.result = null;
           m.hideT = undefined;
-          if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseFT(p);
+          if (this.simple && p.team === this.user && !this.opts.versus) {
+            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.diff.greenWindow * METER_TIME * 1.4;
+            if (p.actionT >= p.simpleAt) { p.simpleAt = null; this.releaseFT(p); }
+          } else if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseFT(p);
         }
       } else if (!p.released && p.actionT / METER_TIME >= p.aiRelease) this.releaseFT(p);
       if (p.released && p.actionT > 0.9) p.state = 'idle';

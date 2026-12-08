@@ -768,12 +768,25 @@ setMuted(settings.mute);
 setVoice(settings.voice && !settings.mute);
 // Accessibility: color-blind friendly palette and larger text
 const applyAccess = () => {
-  document.documentElement.dataset.cb = settings.cb ? '1' : '';
-  document.documentElement.style.setProperty('--ui', String(settings.ui || 1));
+  const d = document.documentElement;
+  d.dataset.cb = settings.cb ? '1' : '';
+  d.style.setProperty('--ui', String(settings.ui || 1));
+  d.dataset.meter = settings.meter || 'classic';
+  d.dataset.calm = settings.calm ? '1' : '';
+  d.dataset.contrast = settings.contrast ? '1' : '';
+  if (game) game.simple = !!settings.simple;
 };
 applyAccess();
 $('#optCb').checked = !!settings.cb;
 $('#optCb').addEventListener('change', (e) => { settings.cb = e.target.checked; applyAccess(); saveSettings(); });
+$('#optMeter').value = settings.meter || 'classic';
+$('#optMeter').addEventListener('change', (e) => { settings.meter = e.target.value; applyAccess(); saveSettings(); });
+$('#optSimple').checked = !!settings.simple;
+$('#optSimple').addEventListener('change', (e) => { settings.simple = e.target.checked; applyAccess(); saveSettings(); });
+$('#optCalm').checked = !!settings.calm;
+$('#optCalm').addEventListener('change', (e) => { settings.calm = e.target.checked; applyAccess(); saveSettings(); });
+$('#optContrast').checked = !!settings.contrast;
+$('#optContrast').addEventListener('change', (e) => { settings.contrast = e.target.checked; applyAccess(); saveSettings(); });
 $('#optUi').value = String(settings.ui || 1);
 $('#optUi').addEventListener('change', (e) => { settings.ui = Number(e.target.value); applyAccess(); saveSettings(); });
 $('#touchPreset').value = settings.touchPreset || 'standard';
@@ -3101,6 +3114,8 @@ function stepGame(dt) {
   } else {
     if (netPlaying()) { if (online.remotes) for (const r of Object.values(online.remotes)) r.tick(); else if (online.remote) online.remote.tick(); }
     game.showBallMark = settings.ballMark !== false;
+    game.simple = !!settings.simple && !attract;
+    if (settings.calm) { game.slowT = 0; game.cameraShake = 0; }   // reduce motion: no slow-motion or shake
     game.update(dt * (attract ? 0.9 : settings.speed)); // overall game speed (Settings)
     if (game && netPlaying()) netHostTick(dt);
   }

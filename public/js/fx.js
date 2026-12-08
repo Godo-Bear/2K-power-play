@@ -122,7 +122,7 @@ export class FX {
   }
 
   // Camera flashes popping in the stands
-  crowdFlashes(n) { this.burst += n; }
+  crowdFlashes(n) { if (document.documentElement.dataset.calm === '1') return; this.burst += n; }   // reduce motion: no flashes
 
   celebrate(colors) {
     if (this.confetti) return;
