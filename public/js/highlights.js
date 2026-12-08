@@ -134,13 +134,14 @@ export class Director {
 
   onScore(d) {
     const g = this.g, p = d.player, team = d.team, opp = g.other(team), sh = d.shot || {};
+    const isThree = sh.three != null ? sh.three : d.pts === 3;   // (weekly events can change what a three is worth)
     if (!p) return;
     const after = team.score - opp.score, before = after - d.pts;
     const dist = sh.dist || 0;
     const f = {
       style: sh.style, and1: !!sh.fouled, fb: !!sh.fb, heat: !!p.onFire, assist: d.assist || null,
       contested: sh.contest != null && sh.contest < (d.kind === 'dunk' ? 1.6 : 1.2),
-      deep: d.pts === 3 && dist >= 8.2, logo: d.pts === 3 && dist >= 9.3,
+      deep: isThree && dist >= 8.2, logo: isThree && dist >= 9.3,
     };
     f.alley = d.kind === 'dunk' && !!d.assist && sh.assistStyle === 'lob';
     f.clutch = g.period >= 4 && g.gameClock < 120 && Math.abs(after) <= 6;
@@ -153,7 +154,7 @@ export class Director {
       if (f.alley) s += 3;
       if (f.style === 'windmill' || f.style === 'tomahawk') s += 2;
       if (f.contested) s += 2;
-    } else if (d.pts === 3) {
+    } else if (isThree) {
       kind = f.logo ? 'logo' : 'three'; s = 3.4;
       if (f.deep) s += 1.5;
       if (f.logo) s += 1.5;
@@ -169,7 +170,7 @@ export class Director {
       if (f.contested) s += 1;
     }
     if (f.fb) s += 1;
-    if (f.and1) s += d.pts === 3 ? 5 : 3;
+    if (f.and1) s += isThree ? 5 : 3;
     if (f.clutch) s *= 1.5;
     if (f.goAhead) s += f.clutch ? 2.5 : 1.2; else if (f.tie) s += 1;
     const run = g.run;

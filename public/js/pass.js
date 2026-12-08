@@ -16,6 +16,7 @@ export const BALLS = {
   lava: { name: 'Lava', tint: '#ff5a2a', glow: 0.3, glowColor: '#ff3a10' },
   gold: { name: 'Gold', tint: '#ffd35a', glow: 0.08, glowColor: '#ffb000' },
   legend: { name: 'Legend', tint: '#fff4dc', glow: 0.1, glowColor: '#ffd98a' },
+  retro: { name: 'Retro (event)', tint: '#e9d9b6', glow: 0 },   // won in a weekly event
 };
 export const SHOES = {
   none: { name: 'Team shoes', c: null },
@@ -107,6 +108,7 @@ export function levelOf(xp) {
 export const unlocked = (s, level) => levelOf(s.xp).level >= level || s.bought.includes(level);
 export function owns(s, type, id) {
   if ((type === 'ball' && id === 'classic') || (type === 'shoes' && id === 'none') || (type === 'frame' && id === 'basic') || (type === 'title' && id === 'rookie')) return true;
+  if ((s.unlocks || []).includes(`${type}:${id}`)) return true;   // won elsewhere (weekly events)
   return TRACK.some((r, l) => r && unlocked(s, l) && ((r.type === type && r.id === id) || (type === 'title' && r.title === id)));
 }
 
@@ -128,7 +130,7 @@ export function gameXP(info, s = load()) {
   if (info.won) parts.push(['Win', 40]);
   const pts = Math.min(60, Math.round((info.pts || 0) * 0.6));
   if (pts) parts.push(['Points scored', pts]);
-  if (['career', 'season', 'draft', 'online', 'street', 'allstar'].includes(info.mode)) parts.push([info.ranked ? 'Ranked game' : 'Mode bonus', info.ranked ? 40 : 20]);
+  if (['career', 'season', 'draft', 'online', 'street', 'allstar', 'event'].includes(info.mode)) parts.push([info.ranked ? 'Ranked game' : 'Mode bonus', info.ranked ? 40 : 20]);
   const hl = Math.min(3, info.big || 0);
   if (hl) parts.push([`Highlight play${hl > 1 ? 's' : ''}`, hl * 15]);
   if (info.won && s.day !== today()) parts.push(['First win of the day', 75]);
@@ -174,3 +176,5 @@ export function equip(type, id) {
 }
 export function markSeen() { const s = load(); if (s.seenXp !== s.xp) { s.seenXp = s.xp; save(s); } }
 export const equipped = () => load().eq;
+// A reward won outside the track (weekly events)
+export function unlock(type, id) { const s = load(); s.unlocks = [...new Set([...(s.unlocks || []), `${type}:${id}`])]; save(s); }

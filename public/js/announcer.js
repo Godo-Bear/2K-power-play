@@ -245,7 +245,7 @@ export function attachAnnouncer(game) {
         const leadBefore = lastLeadTeam;
         const lead = game.home.score === game.away.score ? null : (game.home.score > game.away.score ? game.home : game.away);
         if (d.buzzer) { speak(pick(L.buzzer), { who: 0, priority: 2 }); lastLeadTeam = lead; break; }
-        const kind = d.kind === 'dunk' ? 'dunk' : d.pts === 3 ? 'three' : d.kind === 'layup' ? 'layup' : 'mid';
+        const kind = d.kind === 'dunk' ? 'dunk' : (d.shot && d.shot.three != null ? d.shot.three : d.pts === 3) ? 'three' : d.kind === 'layup' ? 'layup' : 'mid';
         if (d.assist && Math.random() < 0.4 && kind !== 'three') speak(pick(L.assist), { who: 0, priority: 1 });
         else speak(pick(L[kind]), { who: 0, priority: kind === 'dunk' || kind === 'three' ? 2 : 1 });
         if (d.player) {

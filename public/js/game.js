@@ -814,10 +814,14 @@ export class Game {
     }
     if (label === 'EXCELLENT' && isUser && team === this.user) sfx.green();
     const made = Math.random() < prob;
-    const pts = this.opts.street ? (info.three ? 2 : 1) : info.three ? 3 : 2;   // street rules: ones and twos
-    p.stats.fga++; if (pts === 3) p.stats.tpa++;
+    let pts = this.opts.street ? (info.three ? 2 : 1) : info.three ? 3 : 2;   // street rules: ones and twos
+    const ev = this.opts.event;                                                // weekly events change what a basket is worth
+    if (ev && ev.threePts && info.three) pts = ev.threePts;
+    if (ev && ev.dunkPts && p.state === 'dunk') pts = ev.dunkPts;
+    p.stats.fga++; if (info.three) p.stats.tpa++;
     this.emit('shot', { player: p, kind: p.state, label, user: isUser });
     this.launchShot(p, made, pts, p.state, airball);
+    b.shot.three = !!info.three;
     b.shot.fouled = fouled;
     if (fouled) {
       const n = tmp.set(p.pos.x - fouled.pos.x, 0, p.pos.z - fouled.pos.z);
@@ -1525,7 +1529,7 @@ export class Game {
   scored(shot) {
     const team = shot.team, p = shot.shooter;
     team.score += shot.pts;
-    p.stats.pts += shot.pts; p.stats.fgm++; if (shot.pts === 3) p.stats.tpm++;
+    p.stats.pts += shot.pts; p.stats.fgm++; if (shot.three ?? shot.pts === 3) p.stats.tpm++;
     const passer = this.ball.lastPasser;
     if (passer && passer !== p && passer.team === team && this.time - this.ball.lastPassTime < 4) passer.stats.ast++;
     if (shot.kind === 'dunk' || shot.kind === 'layup' || (shot.pts === 2 && shot.dist < 4.6)) team.extra.paint += shot.pts;
@@ -1537,8 +1541,9 @@ export class Game {
     else sfx.swish();
     p.streak++;
     p.form = Math.min(1, (p.form || 0) + 0.26);
-    if (p.streak >= 3 && !p.onFire) { p.onFire = true; this.hud.feedback(`${p.data.last.toUpperCase()} IS ON FIRE!`, '#ff8c1a'); this.emit('onFire', { player: p }); }
-    else if (p.streak === 2) this.emit('heatingUp', { player: p });
+    const fireAt = (this.opts.event && this.opts.event.fireAt) || 3;
+    if (p.streak >= fireAt && !p.onFire) { p.onFire = true; this.hud.feedback(`${p.data.last.toUpperCase()} IS ON FIRE!`, '#ff8c1a'); this.emit('onFire', { player: p }); }
+    else if (p.streak === fireAt - 1) this.emit('heatingUp', { player: p });
     const buzzer = this.gameClock <= 0;
     if (buzzer) { this.slowT = 1.6; this.focus = p; }
     shot.buzzer = buzzer;

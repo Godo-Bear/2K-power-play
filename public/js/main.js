@@ -26,6 +26,7 @@ import { MoveLab, MOVES as LAB_MOVES, GROUPS as LAB_GROUPS } from './movelab.js'
 import * as Draft from './draft.js';
 import * as Pass from './pass.js';
 import * as Daily from './daily.js';
+import * as Events from './events.js';
 import * as Moments from './moments.js';
 import { gameStory, quarterStory, pickReel } from './highlights.js';
 import { initFriends, openFriends, friendsBadge } from './friends.js';
@@ -246,6 +247,7 @@ function renderHome() {
   refreshFriendsHome();
   renderDaily();
   renderChips();
+  renderEvent();
   const careers = allCareers().sort((x, y) => Season.careerOvr(y.career) - Season.careerOvr(x.career));
   const c = careers[0];
   $('#tileCareerSub').textContent = c
@@ -475,6 +477,11 @@ function awardPass(g, winner) {
   const big = (g.reel || []).filter((e) => e.teamObj && e.teamObj.isUser && e.score >= 6).length;
   let daily = { parts: [], coins: 0, newly: [] };
   try { daily = Daily.check(g, winner === g.user); } catch { /* a challenge problem must not block the results */ }
+  if (session.kind === 'event' && g.opts.event) {
+    const ev = Events.record(winner === g.user);
+    daily = { ...daily, parts: [...daily.parts, ...ev.parts], coins: daily.coins + ev.coins };
+    if (ev.unlocked) { Pass.unlock('ball', 'retro'); setTimeout(() => hud.toast('RETRO BALL UNLOCKED', 'Equip it in the Locker', 4), 3200); }
+  }
   g.dailyDone = daily.newly;
   const res = Pass.awardGame({ won: winner === g.user, pts: g.user.score, mode: session.kind, big, ranked: !!(online && online.ranked), extra: daily.parts, extraCoins: daily.coins });
   const rows = res.parts.map(([k, v]) => `<li${/^(Daily|All 3)/.test(k) ? ' class="daily"' : ''}><span>${esc(k)}</span><b>+${v}</b></li>`).join('');
@@ -502,6 +509,28 @@ function playXpCard(g) {
     }
   };
   setTimeout(step, 500);
+}
+
+// ---------- Weekly events ----------
+function renderEvent() {
+  const ev = Events.current(), st = Events.load();
+  const d = Math.floor(ev.msLeft / 86400000), h = Math.floor((ev.msLeft % 86400000) / 3600000);
+  $('#heIco').textContent = ev.icon;
+  $('#heName').textContent = ev.name;
+  $('#heSub').textContent = `${ev.desc} · ${Math.min(st.wins, Events.WINS_PAID)}/${Events.WINS_PAID} wins${st.wins >= Events.WINS_PAID ? ' ✓' : ''} · ${d ? `${d}d ${h}h` : `${h}h`} left`;
+}
+function startEvent(id) {
+  const cur = Events.current();
+  const ev = typeof id === 'string' ? { ...cur, ...Events.EVENTS.find((e) => e.id === id) } : cur;   // (a name picks an event, for tests)
+  initAudio(); sfx.select();
+  session = { kind: 'event', save: null };
+  launch({ home: TEAMS[settings.home], away: TEAMS[settings.away], userSide: settings.side, diff: settings.diff, q: Number(settings.q), lock: settings.lock, stage: `Weekly Event · ${ev.name}`, event: ev });
+  setTimeout(() => { if (game && game.opts.event) hud.toast(`${ev.icon} ${ev.name.toUpperCase()}`, ev.desc, 4); }, 2400);
+}
+$('#heroEvent').addEventListener('click', () => startEvent());
+// Big Heads: every head (and the hair on it) three-quarters bigger
+function bigHeads(g) {
+  for (const t of g.teams) for (const p of [...t.players, ...t.bench]) if (p.bones && p.bones.head) { p.bones.head.scale.setScalar(1.75); p.bigHead = true; }
 }
 
 // ---------- Home: daily challenges and the live chips on the tiles ----------
@@ -949,7 +978,7 @@ $('#pauseTimeout').addEventListener('click', () => { resume(); setTimeout(() => 
 $('#toContinue').addEventListener('click', () => { if (!game) return; if (game.guest) hud.hideTimeout(); else game.endTimeout(); });
 $('#quitBtn').addEventListener('click', () => leaveGame());
 $('#menuBtn').addEventListener('click', () => quitToMenu());
-$('#rematchBtn').addEventListener('click', () => { if (session.kind === 'street') { initAudio(); sfx.select(); startStreet(session.street); } else $('#startBtn').click(); });
+$('#rematchBtn').addEventListener('click', () => { if (session.kind === 'street') { initAudio(); sfx.select(); startStreet(session.street); } else if (session.kind === 'event') startEvent(); else $('#startBtn').click(); });
 $('#tileOnline').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); openOnline(); });
 $('#overContinue').addEventListener('click', () => afterSessionGame());
 $('#tutExit').addEventListener('click', () => quitToMenu());
@@ -1740,11 +1769,12 @@ function hookFx(g) {
   });
 }
 
-function launch({ home, away, userSide, diff, q, lock, stage, strictLock = false }) {
+function launch({ home, away, userSide, diff, q, lock, stage, strictLock = false, event = null }) {
   endGameObjects();
   buildWorld(home, away);
-  game = new Game(scene, arena, home, away, { difficulty: diff, quarterMinutes: q, userSide, playerLock: lock, strictLock, autoSubs: settings.autoSubs, recaps: settings.recaps !== false }, hud);
+  game = new Game(scene, arena, home, away, { difficulty: diff, quarterMinutes: q, userSide, playerLock: lock, strictLock, autoSubs: settings.autoSubs, recaps: settings.recaps !== false, event }, hud);
   hookFx(game);
+  if (event && event.bigHeads) bigHeads(game);
   attachAnnouncer(game); attachCrowd(game, arena); attachLowerThirds(game, { on: () => settings.lowerThirds !== false }); attachTrophies(game, (t, s) => { hud.toast(t, s, 4); sfx.levelUp(); });
   setQuiet(false);
   mode = 'game';
@@ -3130,7 +3160,7 @@ function stepGame(dt) {
     game.showBallMark = settings.ballMark !== false;
     game.simple = !!settings.simple && !attract;
     if (settings.calm) { game.slowT = 0; game.cameraShake = 0; }   // reduce motion: no slow-motion or shake
-    game.update(dt * (attract ? 0.9 : settings.speed)); // overall game speed (Settings)
+    game.update(dt * (attract ? 0.9 : settings.speed) * ((game.opts.event && game.opts.event.speed) || 1)); // overall game speed (Settings; Turbo events go faster)
     if (game && netPlaying()) netHostTick(dt);
   }
   if (!game) return;
@@ -3422,6 +3452,7 @@ window.pph = {
   manual: false, input, Season, portrait, camera, auth, gfxStats, renderer, getContest: () => contest,
   get game() { return game; }, get tutorial() { return tutorial; }, get session() { return session; }, get intro() { return intro; }, get scene() { return scene; }, get renderScale() { return renderScale; }, get sceneTarget() { return composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null; },
   watch: (code) => watchGame(code),
+  startEvent: (id) => startEvent(id),
   endIntro,
   // Step the game with a fixed input state (used by automated tests)
   step(n = 1, inp = {}) {
