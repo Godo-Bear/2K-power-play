@@ -36,12 +36,14 @@ export class Room {
       if (m.k === 'sys') {
         if (m.ev === 'joined') { this.joined = true; on.joined && on.joined(m); }
         else if (m.ev === 'error') { this.error = ERRORS[m.code] || 'Could not join the room.'; }
-        else if (m.ev === 'peer-joined') on.peerJoined && on.peerJoined();
-        else if (m.ev === 'peer-left') on.peerLeft && on.peerLeft();
+        else if (m.ev === 'peer-joined') on.peerJoined && on.peerJoined(m.slot || 1);
+        else if (m.ev === 'peer-left') on.peerLeft && on.peerLeft(m.slot || 1);
         else if (m.ev === 'watcher-joined') on.watcherJoined && on.watcherJoined();
         return;
       }
-      on.message && on.message(m);
+      // a guest's message, wrapped by the server with the guest's seat number
+      if (m.k === 'g' && m.m && typeof m.m === 'object') { on.message && on.message(m.m, m.s | 0); return; }
+      on.message && on.message(m, 0);
     };
     this.ws.onerror = () => { if (!this.joined && !this.error) this.error = 'Online play is not available here. It needs the game to be running on its Cloudflare site.'; };
     this.ws.onclose = () => {
@@ -133,16 +135,20 @@ export function snapshot(g, withStats) {
       P.push(row);
     }
   }
-  const b = g.ball, away = g.away, m = away.meter;
+  const b = g.ball;
+  const meter = (t) => { const m = t.meter; return m.visible ? [r2(m.result ? m.result.value : m.value), r2(m.win), m.result ? m.result.label : '', m.result ? m.result.color : '', g.idOf(m.player)] : 0; };
+  // Which player each guest controls: [seat, team (0 home, 1 away), player id, locked]. The usual 1 v 1 guest is seat 1 on the away team.
+  const seats = g.netSeats || [{ slot: 1, side: 1, which: 1 }];
+  const ct = seats.map((x) => { const t = g.teams[x.side]; const p = x.which === 2 ? t.cp2 : t.cp; return [x.slot, x.side, g.idOf(p), (x.which === 2 ? t.lock2 : t.lock) ? 1 : 0]; });
   const s = {
     k: 's', st: g.state, pe: g.period, gc: r2(g.gameClock), sc: r2(g.shotClock), sf: g.shotClockFrozen ? 1 : 0,
     po: g.possession === g.home ? 0 : 1, sl: r2(Math.max(0, g.slowT)), fo: g.idOf(g.focus), cs: r2(g.cameraShake),
     ce: g.celebrateTeam ? (g.celebrateTeam === g.home ? 0 : 1) : -1,
     s0: g.home.score, s1: g.away.score, to: [g.home.timeouts, g.away.timeouts], fl: [g.home.fouls, g.away.fouls], d: [g.home.dir, g.away.dir],
-    cp: g.idOf(away.cp), lk: away.lock ? 1 : 0,
+    ct,
     p: P,
     b: [r2(b.pos.x), r2(b.pos.y), r2(b.pos.z), r2(b.vel.x), r2(b.vel.y), r2(b.vel.z), b.state, g.idOf(b.holder), b.shot ? g.idOf(b.shot.shooter) : -1, r2(b.spin)],
-    m: m.visible ? [r2(m.result ? m.result.value : m.value), r2(m.win), m.result ? m.result.label : '', m.result ? m.result.color : '', g.idOf(m.player)] : 0,
+    m: [meter(g.home), meter(g.away)],
     ft: g.ft ? [g.idOf(g.ft.shooter), g.ft.phase] : 0,
     na: g.netAnim.map(r2),
   };
@@ -154,7 +160,7 @@ export function snapshot(g, withStats) {
 }
 
 // Guest: take a snapshot from the host and set targets to glide toward
-export function applySnapshot(g, s) {
+export function applySnapshot(g, s, mySlot = 1) {
   const now = performance.now();
   s.p.forEach((a, i) => {
     const t = g.teams[i < 5 ? 0 : 1];
@@ -197,14 +203,15 @@ export function applySnapshot(g, s) {
   g.teams.forEach((t, i) => { t.timeouts = s.to[i]; t.fouls = s.fl[i]; t.dir = s.d[i]; });
   s.na.forEach((v, i) => { if (v > g.netAnim[i]) g.netAnim[i] = v; });
 
-  // Which of my players I'm controlling (decided by the host)
-  const me = s.cp >= 0 ? g.playerById(s.cp) : null;
+  // Which player I'm controlling (decided by the host)
+  const seat = (s.ct || []).find((x) => x[0] === mySlot);
+  const me = seat && seat[2] >= 0 ? g.playerById(seat[2]) : null;
   if (me && g.user.cp !== me) g.setCtl(g.user, me);
-  g.user.lock = s.lk ? me : null;
-  const m = g.user.meter;
-  if (s.m) {
-    m.visible = true; m.value = s.m[0]; m.win = s.m[1]; m.player = g.playerById(s.m[4]);
-    m.result = s.m[2] ? { label: s.m[2], color: s.m[3], value: s.m[0] } : null;
+  g.user.lock = seat && seat[3] ? me : null;
+  const m = g.user.meter, sm = s.m && s.m[g.user === g.home ? 0 : 1];
+  if (sm) {
+    m.visible = true; m.value = sm[0]; m.win = sm[1]; m.player = g.playerById(sm[4]);
+    m.result = sm[2] ? { label: sm[2], color: sm[3], value: sm[0] } : null;
   } else { m.visible = false; m.result = null; }
   if (s.ft) { const sh = g.playerById(s.ft[0]); g.ft = sh ? { shooter: sh, team: sh.team, phase: s.ft[1] } : null; } else g.ft = null;
   if (s.ss) {

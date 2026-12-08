@@ -98,6 +98,14 @@ export class Game {
       // Controller: which input drives this team (null = CPU), the player it controls, and its shot meter
       t.human = t.isUser || !!opts.versus;
       t.input = t.isUser ? input : (opts.versus ? opts.remoteInput || null : null);
+      // Online with more than two people: each team has up to two controllers (a list of inputs, local or remote)
+      if (opts.controllers) {
+        const cs = opts.controllers[t.isHome ? 'home' : 'away'] || [];
+        t.input = cs[0] || null; t.input2 = cs[1] || null;
+        t.human = !!(t.input || t.input2);
+      }
+      t.input2 = t.input2 || null; t.cp2 = null; t.lock2 = null;
+      t.duo = !!(t.input && t.input2);       // two people on one team: each plays one position for the whole game
       t.cp = null;
       t.lock = null;
       t.meter = { visible: false, value: 0, target: METER_TARGET, win: this.diff.greenWindow, result: null };
@@ -185,6 +193,15 @@ export class Game {
     this.celebrateTeam = null;
     this.tutorialPossession = null;
     this.user.lock = opts.playerLock >= 0 ? this.user.players[opts.playerLock] : null;
+    // Positions picked in an online lobby: who plays which spot (a two-person team is locked to them)
+    if (opts.locks) {
+      for (const t of this.teams) {
+        const L = opts.locks[t.isHome ? 'home' : 'away'] || [];
+        if (L[0] != null && t.input) t.lock = t.players[L[0]] || null;
+        if (L[1] != null && t.input2) t.lock2 = t.players[L[1]] || null;
+        if (t.duo && t.lock2 === t.lock) t.lock2 = t.players.find((q) => q !== t.lock) || null;
+      }
+    }
 
     this.startPeriod();
     if (!opts.tutorial && !opts.guest && !opts.street) this.setupTipoff();
@@ -207,6 +224,7 @@ export class Game {
       });
       // You jump for the tip with your center, unless you're locked to one player
       if (t.human) this.setCtl(t, t.lock || t.players[4]);
+      if (t.input2) this.setCtl2(t, t.lock2 || t.players[3]);
     }
     b.state = 'tip'; b.holder = null; b.shot = null; b.pass = null;
     b.pos.set(0, 1.25, 0); b.vel.set(0, 0, 0);
@@ -256,7 +274,10 @@ export class Game {
       this.shotClock = 24; this.shotClockFrozen = false;
       this.tip = null;
       this.state = 'live';
-      for (const t of this.teams) if (t.human && t.lock && t.cp !== t.lock) this.setCtl(t, t.lock);
+      for (const t of this.teams) {
+        if (t.human && t.lock && t.cp !== t.lock) this.setCtl(t, t.lock);
+        if (t.input2 && t.lock2 && t.cp2 !== t.lock2) this.setCtl2(t, t.lock2);
+      }
       sfx.pass(); sfx.cheer(0.5);
       this.hud.toast('TIP-OFF', `${winner.data.name} win the jump ball`, 1.8);
       this.emit('tipoff', { team: winner, player: c });
@@ -271,7 +292,9 @@ export class Game {
   set lock(p) { this.user.lock = p; }
   get meter() { return this.user.meter; }
   // True when `p` is the player a human is currently controlling
-  ctl(p) { return !this.autoplay && p.team.human && p.team.cp === p && !!p.team.input; }
+  ctl(p) { const t = p.team; return !this.autoplay && t.human && ((t.cp === p && !!t.input) || (t.cp2 === p && !!t.input2)); }
+  // The controller driving this player (the second person on a co-op team drives cp2)
+  inputOf(p) { return p.team.cp2 === p && p.team.input2 ? p.team.input2 : p.team.input; }
   playerById(id) { const t = this.teams[id >= 10 ? 1 : 0]; return [...t.players, ...t.bench].find((p) => p.rid === id % 10) || null; }
   idOf(p) { return p ? (p.team === this.home ? 0 : 10) + p.rid : -1; }
   on(fn) { this.listeners.push(fn); }
@@ -474,16 +497,19 @@ export class Game {
       this.beginDead(0.9, off, spot, 24);
       this.hud.toast(`${off.data.name} ball`, 'Inbound at half court', 1.4);
     }
-    for (const t of this.teams) if (t.human && !t.benchedMe) this.setCtl(t, t.lock || t.players[0]);
+    for (const t of this.teams) {
+      if (t.human && !t.benchedMe) this.setCtl(t, t.lock || t.players[0]);
+      if (t.input2) this.setCtl2(t, t.lock2 || t.players.find((q) => q !== t.cp) || null);
+    }
     this.emit('periodStart', { period: this.period });
   }
 
   // Manual player switch (button). Works on offense and defense.
   switchPlayer(team = this.user) {
     // Career "just my player": you stay on your player for the whole game
-    if (team === this.user && this.opts.strictLock) {
+    if ((team === this.user && this.opts.strictLock) || team.duo) {
       if (team.lock) this.hud.feedback('PLAYING AS YOUR PLAYER ONLY', '#ffd60a');
-      return; // locked on your player, or he's on the bench
+      return; // locked on your player, or he's on the bench (two-person teams always are)
     }
     const ps = team.players;
     let next;
@@ -507,6 +533,8 @@ export class Game {
     if (team === this.user) p.setControlled(!this.opts.attract, p.data.isMe ? 0xffd60a : 0x35f0ff);
   }
   setUserPlayer(p) { this.setCtl(this.user, p); }
+  // The second person on a co-op team
+  setCtl2(team, p) { team.cp2 = p && p !== team.cp ? p : team.players.find((q) => q !== team.cp) || null; }
 
   // ---------- Ball ownership ----------
   setHolder(p, { silent = false, steal = false } = {}) {
@@ -615,8 +643,8 @@ export class Game {
   // basket (toward it, away from it, to one side, or nowhere). Each move has its own combination; computer players
   // (and anyone not controlled by a person) still get the move the situation calls for.
   intent(p) {
-    if (!this.ctl(p) || this.autoplay || !p.team.input) return null;
-    const inp = p.team.input, hoop = this.hoopOf(p.team);
+    if (!this.ctl(p) || this.autoplay || !this.inputOf(p)) return null;
+    const inp = this.inputOf(p), hoop = this.hoopOf(p.team);
     const mx = inp.moveX || 0, mz = inp.moveY || 0, len = Math.hypot(mx, mz);
     const tx = hoop.x - p.pos.x, tz = -p.pos.z, tl = Math.hypot(tx, tz) || 1;
     let dir = 'none', side = 1;
@@ -1013,6 +1041,8 @@ export class Game {
     } else {
       if (team.lock === out) team.lock = inn;
       if (team.cp === out) this.setCtl(team, inn);
+      if (team.lock2 === out) team.lock2 = inn;
+      if (team.cp2 === out) this.setCtl2(team, inn);
     }
     if (solo && inn.data.isMe) { team.benchedMe = false; team.lock = inn; this.setCtl(team, inn); } // back in the game
     out.setControlled(false);
@@ -1103,7 +1133,7 @@ export class Game {
     }
     if (f.phase === 'ready') {
       f.t -= dt;
-      if (f.t <= 0 && (!userShoots || sh.team.input.pressed.shoot)) {
+      if (f.t <= 0 && (!userShoots || !this.inputOf(sh) || this.inputOf(sh).pressed.shoot)) {
         sh.state = 'ft'; sh.actionT = 0; sh.released = false;
         sh.aiRelease = METER_TARGET + (Math.random() - 0.5) * 0.25 * (1.2 - this.ftRating(sh) / 100);
         f.phase = 'shooting';
@@ -1576,6 +1606,8 @@ export class Game {
     if (!this.autoplay) {
       for (const t of this.teams) {
         const inp = t.human && t.input;
+        if (t.human && t.input2 && t.input2.pressed.timeout && this.state !== 'timeout') this.callTimeout(t);
+        if (t.human && t.input2 && this.state === 'timeout' && this.timeoutTeam === t && (t.input2.pressed.shoot || t.input2.pressed.pass)) this.endTimeout();
         if (!inp) continue;
         if (this.state === 'timeout' && this.timeoutTeam === t && (inp.pressed.shoot || inp.pressed.pass)) this.endTimeout();
         else if (inp.pressed.timeout && this.state !== 'timeout') this.callTimeout(t);
@@ -1968,8 +2000,8 @@ export class Game {
           m.win = this.diff.greenWindow;
           m.result = null;
           m.hideT = undefined;
-          if (p.team.input.pressed.pass && p.actionT < METER_TIME * 0.85 && p.actionT > 0.04) { this.pumpFake(p); return; }
-          if (!p.team.input.held.shoot || p.actionT > METER_TIME * 1.25) this.releaseShot(p);
+          if (this.inputOf(p).pressed.pass && p.actionT < METER_TIME * 0.85 && p.actionT > 0.04) { this.pumpFake(p); return; }
+          if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseShot(p);
         }
       } else if (!p.released && p.actionT / METER_TIME >= p.aiRelease) this.releaseShot(p);
       if (p.released && !p.airborne) { p.state = 'idle'; p.faceTarget = null; }
@@ -1985,7 +2017,7 @@ export class Game {
           m.win = this.diff.greenWindow * 1.2;
           m.result = null;
           m.hideT = undefined;
-          if (!p.team.input.held.shoot || p.actionT > METER_TIME * 1.25) this.releaseFT(p);
+          if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseFT(p);
         }
       } else if (!p.released && p.actionT / METER_TIME >= p.aiRelease) this.releaseFT(p);
       if (p.released && p.actionT > 0.9) p.state = 'idle';
@@ -2293,9 +2325,15 @@ export class Game {
       if (!yours) this.aiControl(p, off, def, dt);
     }
     if (live) {
-      for (const t of this.teams) if (t.cp && this.ctl(t.cp)) this.userControl(t.cp, dt);
+      for (const t of this.teams) {
+        if (t.cp && this.ctl(t.cp)) this.userControl(t.cp, dt);
+        if (t.cp2 && t.input2 && this.ctl(t.cp2)) this.userControl(t.cp2, dt);
+      }
     } else if (dead) {
-      for (const t of this.teams) if (t.cp && t.cp !== this.inbounder && this.ctl(t.cp)) this.userWalk(t.cp);
+      for (const t of this.teams) {
+        if (t.cp && t.cp !== this.inbounder && this.ctl(t.cp)) this.userWalk(t.cp);
+        if (t.cp2 && t.input2 && t.cp2 !== this.inbounder && this.ctl(t.cp2)) this.userWalk(t.cp2);
+      }
     }
     // Loose-ball chasing: closest two from each team chase
     if (live && b.state === 'loose') {
@@ -2332,7 +2370,7 @@ export class Game {
 
   // Dead ball: movement only (no shooting, passing or stealing)
   userWalk(p) {
-    const input = p.team.input;
+    const input = this.inputOf(p);
     p.desired.set(input.moveX, 0, input.moveY);
     p.sprinting = input.sprint;
     if (p.state === 'idle') p.faceTarget = null;
@@ -2341,7 +2379,7 @@ export class Game {
   userControl(p, dt) {
     const b = this.ball;
     // Screen-relative movement: camera looks toward -z, so screen-right = +x, screen-up = -z
-    const input = p.team.input; // this team's controller (local keyboard/pad, or the remote player)
+    const input = this.inputOf(p); // this player's controller (local keyboard/pad, or a remote player)
     let mx = input.moveX, mz = input.moveY;
     p.desired.set(mx, 0, mz);
     p.sprinting = input.sprint;
@@ -2353,14 +2391,14 @@ export class Game {
       else if (input.pressed.move) this.dribbleMove(p);
     } else if (p.team === this.possession && b.state !== 'loose') {
       // Offense without the ball: call for it / switch
-      if (input.pressed.pass && b.holder && b.holder.team === p.team) this.startPass(b.holder, p);
+      if (input.pressed.pass && b.holder && b.holder.team === p.team && !this.ctl(b.holder)) this.startPass(b.holder, p);
       if (input.pressed.shoot && !p.airborne) p.jump(0.6, 0.65);
     } else {
       // Defense or loose ball
       if (input.pressed.shoot && !p.airborne) { p.jump(0.65, 0.75); this.emit('defJump', { player: p }); }
       if (input.pressed.pass && b.holder) this.attemptSteal(p);
       else if (input.pressed.pass && b.state === 'loose' && b.pos.y < 1.2 && hdist(p.pos, b.pos) < 3.2) this.dive(p);
-      if (input.pressed.move && !(this.opts.strictLock && p.team.lock)) {
+      if (input.pressed.move && !(this.opts.strictLock && p.team.lock) && !p.team.duo) {
         const target = b.holder ? b.holder.pos : b.pos;
         const next = this.closestTo(p.team.players, target, p);
         if (next) {

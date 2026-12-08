@@ -1399,3 +1399,15 @@ body.mouse-locked { cursor: none; }
 .as-teams span small { color: var(--muted); }
 .as-teams span.me { color: #ffd60a; font-weight: 800; }
 .as-card .row { justify-content: flex-start; flex-wrap: wrap; }
+
+/* ---------- Online lobby: seats ---------- */
+.on-seats { width: 100%; max-width: 760px; margin: 6px auto 0; padding: 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.on-seats h4 { margin: 0 0 8px; } .on-seats h4 small { color: var(--accent); font-weight: 700; margin-left: 6px; }
+.on-seats .seat { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); margin-bottom: 6px; animation: asIn .35s both; }
+.on-seats .seat.me { background: rgba(53,240,255,0.1); border: 1px solid rgba(53,240,255,0.35); }
+.on-seats .seg { display: inline-flex; border-radius: 9px; overflow: hidden; border: 1px solid var(--line); }
+.on-seats .seg button { padding: 6px 12px; border: 0; background: transparent; font-weight: 800; font-size: 12px; }
+.on-seats .seg button.on { background: var(--accent); color: #031018; }
+.on-seats .seg button:disabled { opacity: .55; }
+.on-seats select { padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,0.35); border: 1px solid var(--line); color: inherit; }
+@media (max-width: 560px) { .on-seats .seat { grid-template-columns: 1fr auto; } .on-seats select { grid-column: 1 / -1; } }

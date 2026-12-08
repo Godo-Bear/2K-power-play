@@ -6,6 +6,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
 const MAX_MESSAGE_BYTES = 32 * 1024;
+const MAX_GUESTS = 3;                             // up to four people in a room: 1 v 1, co-op against the CPU, 2 v 2
 const sys = (ev, extra = {}) => JSON.stringify({ k: 'sys', ev, ...extra });
 
 // ---------- Accounts ----------
@@ -972,18 +973,25 @@ export class Room extends DurableObject {
     if (role !== 'host' && role !== 'guest' && role !== 'watch') error = 'bad-role';
     else if (role === 'host' && hosts.length) error = 'code-taken';
     else if ((role === 'guest' || role === 'watch') && !hosts.length) error = 'not-found';
-    else if (role === 'guest' && guests.length) error = 'full';
+    else if (role === 'guest' && guests.length >= MAX_GUESTS) error = 'full';
     else if (role === 'watch' && this.ctx.getWebSockets('watch').length >= 8) error = 'full';
 
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.ctx.acceptWebSocket(server, [error ? 'rejected' : role]);
+    // Each guest has a seat number (1-3), so the host knows whose controls a message carries
+    let slot = 0;
+    if (!error && role === 'guest') {
+      const taken = new Set(guests.map((g) => (g.deserializeAttachment() || {}).slot));
+      slot = [1, 2, 3].find((n) => !taken.has(n)) || 1;
+      server.serializeAttachment({ slot });
+    }
     if (error) {
       server.send(sys('error', { code: error }));
       server.close(4001, error);
     } else {
-      server.send(sys('joined', { role, peer: role === 'host' ? guests.length > 0 : true }));
-      if (role === 'guest') for (const h of hosts) h.send(sys('peer-joined'));
+      server.send(sys('joined', { role, slot, peer: role === 'host' ? guests.length > 0 : true }));
+      if (role === 'guest') for (const h of hosts) h.send(sys('peer-joined', { slot }));
       if (role === 'watch') for (const h of hosts) h.send(sys('watcher-joined'));   // the host re-sends the game setup so the watcher can catch up
     }
     return new Response(null, { status: 101, webSocket: client });
@@ -1000,17 +1008,26 @@ export class Room extends DurableObject {
   webSocketMessage(ws, message) {
     const size = typeof message === 'string' ? message.length : message.byteLength;
     if (size > MAX_MESSAGE_BYTES) return;
+    // A guest's message reaches the host wrapped with the guest's seat (set here, so nobody can speak for another seat)
+    const [role] = this.ctx.getTags(ws);
+    let out = message;
+    if (role === 'guest') {
+      if (typeof message !== 'string') return;
+      const slot = (ws.deserializeAttachment() || {}).slot || 1;
+      out = `{"k":"g","s":${slot},"m":${message}}`;
+    }
     for (const peer of this.others(ws)) {
-      try { peer.send(message); } catch { /* peer is gone */ }
+      try { peer.send(out); } catch { /* peer is gone */ }
     }
   }
 
   leave(ws) {
     const [role] = this.ctx.getTags(ws);
     if (role === 'watch') return;                               // a watcher leaving changes nothing for the players
+    const slot = role === 'guest' ? (ws.deserializeAttachment() || {}).slot || 1 : 0;
     for (const peer of this.others(ws)) {
       try {
-        peer.send(sys('peer-left'));
+        peer.send(sys('peer-left', { slot }));
         if (role === 'host') peer.close(4002, 'host-left'); // the room ends when the host leaves
       } catch { /* already closed */ }
     }

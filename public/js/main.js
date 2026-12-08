@@ -1850,18 +1850,24 @@ async function connectOnline(code, role, tries = 0, opts = {}) {
       if (online !== o) return;
       if (role === 'watch') { $('#onCreate').disabled = $('#onJoin').disabled = false; show(null); hud.toast('WATCHING', `Room ${code} · waiting for the game…`, 30); return; }
       o.peer = !!m.peer;
+      o.slot = role === 'host' ? 0 : (m.slot || 1);
+      if (role === 'host') o.seats = { 0: { side: 'home', pos: 0, name: auth.user || 'Host' } };
       $('#onCreate').disabled = $('#onJoin').disabled = false;
       $('#onStart').hidden = true; $('#onLobby').hidden = false;
       renderLobby();
       $('#onInvited').textContent = '';
       if (role === 'host' && opts.invite) sendInvite(opts.invite, code);
-      if (role === 'guest') o.room.send({ k: 'pick', team: o.away });
+      if (role === 'guest') o.room.send({ k: 'hello', name: auth.user || 'Player' });
     },
-    peerJoined: () => { if (online !== o) return; o.peer = true; sfx.select(); o.room.send({ k: 'lobby', home: o.home, away: o.away, q: o.q }); if (!o.playing) renderLobby(); },
-    peerLeft: () => { if (online === o) peerGone(o); },
+    peerJoined: (slot) => {
+      if (online !== o) return;
+      o.peer = true; sfx.select();
+      if (o.role === 'host' && !o.playing) { seatGuest(o, slot); sendLobby(o); renderLobby(); }
+    },
+    peerLeft: (slot) => { if (online === o) peerGone(o, false, slot); },
     // someone started watching: send them the game setup so they can build the court and follow the snapshots
     watcherJoined: () => { if (online === o && o.role === 'host' && o.playing) o.room.send({ k: 'watchstart', home: o.home, away: o.away, q: o.q }); },
-    message: (m) => { if (online === o) netMessage(o, m); },
+    message: (m, slot) => { if (online === o) netMessage(o, m, slot); },
     closed: (why) => {
       $('#onCreate').disabled = $('#onJoin').disabled = false;
       if (online !== o) return;
@@ -1891,14 +1897,71 @@ $('#onCopy').addEventListener('click', async () => {
 });
 $('#onLeave').addEventListener('click', () => { sfx.menu(); openOnline(); });
 
+// ---------- Seats: up to four people, each on a side, two at most per side ----------
+// One person on a side switches players as usual; two people on one side each play one position (picked here) for the
+// whole game, and the CPU runs the rest of the team. Nobody on a side: the CPU plays it (co-op against the CPU).
+const POSN = ['PG', 'SG', 'SF', 'PF', 'C'];
+const seatList = (o) => Object.entries(o.seats || {}).map(([k, v]) => ({ slot: Number(k), ...v })).sort((a, b) => a.slot - b.slot);
+const onSide = (o, side) => seatList(o).filter((x) => x.side === side);
+function freePos(o, side, except) {
+  const used = new Set(onSide(o, side).filter((x) => x.slot !== except).map((x) => x.pos));
+  return [0, 1, 2, 3, 4].find((i) => !used.has(i)) ?? 0;
+}
+function seatGuest(o, slot) {
+  if (!o.seats) o.seats = { 0: { side: 'home', pos: 0, name: auth.user || 'Host' } };
+  const side = !onSide(o, 'away').length ? 'away' : onSide(o, 'home').length < 2 ? 'home' : 'away';
+  o.seats[slot] = { side, pos: freePos(o, side), name: (o.seats[slot] && o.seats[slot].name) || 'Friend' };
+}
+function sendLobby(o) {
+  if (o.role !== 'host') return;
+  o.room.send({ k: 'lobby', home: o.home, away: o.away, q: o.q, seats: seatList(o).map((x) => [x.slot, x.side, x.pos, x.name]) });
+}
+function modeLabel(o) {
+  const h = onSide(o, 'home').length, a = onSide(o, 'away').length;
+  if (!a) return h >= 2 ? 'Co-op: you two against the CPU' : 'Waiting for players…';
+  if (!h) return 'Co-op: you two against the CPU';
+  return `${h} v ${a}${h === 2 && a === 2 ? ' · everyone plays one position' : h === 2 || a === 2 ? ' · the pair each play one position' : ''}`;
+}
+// A change to a seat: side or position. The host can move anyone; a guest only himself.
+function changeSeat(o, slot, side, pos) {
+  const s = o.seats && o.seats[slot];
+  if (!s) return false;
+  if (side && side !== s.side && onSide(o, side).length >= 2) return false;
+  if (side) s.side = side;
+  const want = pos != null ? pos : s.pos;
+  s.pos = onSide(o, s.side).some((x) => x.slot !== slot && x.pos === want) ? freePos(o, s.side, slot) : want;
+  return true;
+}
+function renderSeats() {
+  const o = online, box = $('#onSeats');
+  if (!o || !o.seats) { box.innerHTML = ''; return; }
+  const host = o.role === 'host';
+  box.innerHTML = `<h4>Players <small>${esc(modeLabel(o))}</small></h4>` + seatList(o).map((x) => {
+    const mine = x.slot === o.slot, can = host || mine;
+    const pair = onSide(o, x.side).length >= 2;
+    return `<div class="seat${mine ? ' me' : ''}"><b>${esc(x.name)}${mine ? ' (you)' : x.slot === 0 ? ' (host)' : ''}</b>
+      <span class="seg">${['home', 'away'].map((sd) => `<button data-seat="${x.slot}" data-side="${sd}" class="${x.side === sd ? 'on' : ''}" ${can ? '' : 'disabled'}>${sd === 'home' ? 'Home' : 'Away'}</button>`).join('')}</span>
+      <select data-seatpos="${x.slot}" ${can && pair ? '' : 'disabled'} title="${pair ? 'The position you play all game' : 'Alone on a team you switch players as usual'}">${POSN.map((p, i) => `<option value="${i}" ${i === x.pos ? 'selected' : ''}>${pair ? p : `${p} (start)`}</option>`).join('')}</select></div>`;
+  }).join('');
+  box.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => seatInput(Number(b.dataset.seat), b.dataset.side, null)));
+  box.querySelectorAll('[data-seatpos]').forEach((sel) => sel.addEventListener('change', () => seatInput(Number(sel.dataset.seatpos), null, Number(sel.value))));
+}
+function seatInput(slot, side, pos) {
+  const o = online; if (!o || o.playing) return;
+  sfx.menu();
+  if (o.role === 'host') { if (changeSeat(o, slot, side, pos)) { sendLobby(o); renderLobby(); } }
+  else if (slot === o.slot) o.room.send({ k: 'pref', side, pos });
+}
 function renderLobby() {
   const o = online;
   if (!o) return;
   const host = o.role === 'host';
   $('#onRoomCode').textContent = o.room.code;
+  const guests = seatList(o).filter((x) => x.slot !== 0).length;
   $('#onStatus').textContent = host
-    ? (o.peer ? 'Your friend is here. Pick your team and start the game.' : 'Waiting for your friend to join with this code…')
-    : 'Connected. Pick your team. The host starts the game.';
+    ? (guests ? `${guests + 1} people in the room. Set the sides and start the game.` : 'Waiting for friends to join with this code… (up to 4 people)')
+    : 'Connected. The host starts the game.';
+  renderSeats();
   const card = (el, idx, mine, who) => {
     const t = TEAMS[idx];
     el.style.setProperty('--tc', t.primary);
@@ -1910,25 +1973,30 @@ function renderLobby() {
     el.classList.toggle('mine', mine);
     el.querySelectorAll('.arrow').forEach((a) => { a.disabled = !mine; });
   };
-  card($('#onHome'), o.home, host, host ? 'YOU' : 'HOST');
-  card($('#onAway'), o.away, !host, host ? (o.peer ? 'FRIEND' : 'WAITING…') : 'YOU');
+  // The host picks the home team; someone on the away side picks theirs (the host does when the CPU plays away)
+  const names = (side) => onSide(o, side).map((x) => (x.slot === o.slot ? 'YOU' : x.name.toUpperCase())).join(' + ') || 'CPU';
+  const mySide = o.seats && o.seats[o.slot] ? o.seats[o.slot].side : (host ? 'home' : 'away');
+  const awayGuests = onSide(o, 'away').filter((x) => x.slot !== 0).length;
+  const awayPicker = host ? awayGuests === 0 : mySide === 'away';
+  card($('#onHome'), o.home, host, names('home'));
+  card($('#onAway'), o.away, !!awayPicker, names('away'));
   $('#onQ').value = String(o.q); $('#onQ').disabled = !host;
-  $('#onGo').hidden = !host; $('#onGo').disabled = !o.peer;
+  $('#onGo').hidden = !host; $('#onGo').disabled = !guests;
 }
 for (const [id, side] of [['#onHome', 'home'], ['#onAway', 'away']]) {
   const step = (d) => {
     const o = online;
-    if (!o || (o.role === 'host') !== (side === 'home')) return;
+    if (!o || !$(`${id}`).classList.contains('mine')) return;
     o[side] = (o[side] + d + TEAMS.length) % TEAMS.length;
     sfx.menu();
-    if (o.role === 'host') o.room.send({ k: 'lobby', home: o.home, away: o.away, q: o.q }); else o.room.send({ k: 'pick', team: o.away });
+    if (o.role === 'host') sendLobby(o); else o.room.send({ k: 'pick', team: o.away });
     renderLobby();
   };
   $(`${id} .arrow.l`).addEventListener('click', () => step(-1));
   $(`${id} .arrow.r`).addEventListener('click', () => step(1));
 }
-$('#onQ').addEventListener('change', (e) => { if (online && online.role === 'host') { online.q = Number(e.target.value); online.room.send({ k: 'lobby', home: online.home, away: online.away, q: online.q }); } });
-$('#onGo').addEventListener('click', () => { if (online && online.role === 'host' && online.peer) { sfx.select(); startOnlineHost(); } });
+$('#onQ').addEventListener('change', (e) => { if (online && online.role === 'host') { online.q = Number(e.target.value); sendLobby(online); } });
+$('#onGo').addEventListener('click', () => { if (online && online.role === 'host' && seatList(online).some((x) => x.slot !== 0)) { sfx.select(); startOnlineHost(); } });
 
 // Host HUD: show locally and forward to the guest
 function makeNetHud(o) {
@@ -1950,9 +2018,24 @@ function startOnlineHost() {
   session = { kind: 'online', save: null };
   const home = TEAMS[o.home], away = TEAMS[o.away];
   buildWorld(home, away);
-  o.remote = makeRemoteInput();
   o.queue = [];
-  game = new Game(scene, arena, home, away, { difficulty: 'pro', quarterMinutes: o.q, userSide: 'home', playerLock: -1, versus: true, remoteInput: o.remote, autoSubs: settings.autoSubs }, makeNetHud(o));
+  // Controllers from the seats: the host's own keyboard/pad, a remote controller for each guest
+  if (!o.seats) o.seats = { 0: { side: 'home', pos: 0, name: auth.user || 'Host' }, 1: { side: 'away', pos: 0, name: 'Friend' } };
+  o.remotes = {};
+  const hostSide = o.seats[0].side;
+  const controllers = { home: [], away: [] }, locks = { home: [], away: [] }, netSeats = [];
+  for (const x of seatList(o)) {
+    const inp = x.slot === 0 ? input : (o.remotes[x.slot] = makeRemoteInput());
+    controllers[x.side].push(inp);
+    locks[x.side].push(x.pos);
+    if (x.slot !== 0) netSeats.push({ slot: x.slot, side: x.side === 'home' ? 0 : 1, which: controllers[x.side].length });
+  }
+  o.remote = o.remotes[1] || Object.values(o.remotes)[0] || null;
+  for (const side of ['home', 'away']) if (controllers[side].length < 2) locks[side] = [];   // alone on a team: switch players as usual
+  o.readySlots = new Set();
+  const both = controllers.home.length && controllers.away.length;
+  game = new Game(scene, arena, home, away, { difficulty: 'pro', quarterMinutes: o.q, userSide: hostSide, playerLock: -1, versus: !!both, controllers, locks, autoSubs: settings.autoSubs }, makeNetHud(o));
+  game.netSeats = netSeats;
   hookFx(game);
   attachAnnouncer(game); attachCrowd(game, arena); attachLowerThirds(game, { on: () => settings.lowerThirds !== false }); attachTrophies(game, (t, s) => { hud.toast(t, s, 4); sfx.levelUp(); });
   game.on((type, d) => { const e = packEvent(game, type, d); if (e) o.queue.push(e); });
@@ -1964,8 +2047,8 @@ function startOnlineHost() {
   mode = 'game';
   camPos.set(0, 8.2, 16); camTarget.set(0, 1.2, 0);
   show(null);
-  hud.toast('GET READY', 'Waiting for your friend to load…', 30);
-  o.room.send({ k: 'start', home: o.home, away: o.away, q: o.q });
+  hud.toast('GET READY', 'Waiting for everyone to load…', 30);
+  o.room.send({ k: 'start', home: o.home, away: o.away, q: o.q, seats: seatList(o).map((x) => [x.slot, x.side, x.pos, x.name]) });
 }
 
 // Watching a friend's game: the same picture the guest gets, but with no controller
@@ -1996,7 +2079,10 @@ function startOnlineGuest(m) {
   o.home = m.home; o.away = m.away; o.q = m.q;
   const home = TEAMS[o.home], away = TEAMS[o.away];
   buildWorld(home, away);
-  game = new Game(scene, arena, home, away, { difficulty: 'pro', quarterMinutes: o.q, userSide: 'away', playerLock: -1, versus: true, guest: true }, hud);
+  const seat = (m.seats || []).find((x) => x[0] === o.slot);
+  o.mySide = seat ? seat[1] : 'away';
+  o.hostSide = ((m.seats || []).find((x) => x[0] === 0) || [0, 'home'])[1];
+  game = new Game(scene, arena, home, away, { difficulty: 'pro', quarterMinutes: o.q, userSide: o.mySide, playerLock: -1, versus: true, guest: true }, hud);
   game.guest = true;
   game.state = 'intro';
   hookFx(game);
@@ -2007,23 +2093,39 @@ function startOnlineGuest(m) {
   mode = 'game';
   camPos.set(0, 8.2, 16); camTarget.set(0, 1.2, 0);
   show(null);
-  hud.toast('GET READY', `You're the ${away.name} (away)`, 3);
+  const mine = o.mySide === 'home' ? home : away, mates = (m.seats || []).filter((x) => x[1] === o.mySide && x[0] !== o.slot);
+  hud.toast('GET READY', `You're the ${mine.name} (${o.mySide})${mates.length ? ` with ${mates.map((x) => x[3]).join(' and ')} · you play ${POSN[seat ? seat[2] : 0]}` : ''}`, 4);
   o.room.send({ k: 'ready' });
 }
 
-function netMessage(o, m) {
-  if (m.k === 'lobby' && o.role === 'guest' && !o.playing) { o.home = m.home; o.q = m.q; renderLobby(); }
-  else if (m.k === 'pick' && o.role === 'host' && !o.playing) { o.away = m.team; renderLobby(); o.room.send({ k: 'lobby', home: o.home, away: o.away, q: o.q }); }
+function netMessage(o, m, slot = 0) {
+  if (m.k === 'lobby' && o.role === 'guest' && !o.playing) {
+    o.home = m.home; o.away = m.away ?? o.away; o.q = m.q;
+    if (m.seats) { o.seats = {}; for (const [s, side, pos, name] of m.seats) o.seats[s] = { side, pos, name }; }
+    renderLobby();
+  } else if (m.k === 'pick' && o.role === 'host' && !o.playing) {
+    if (o.seats && o.seats[slot] && o.seats[slot].side === 'away' || !o.seats) { o.away = m.team; sendLobby(o); renderLobby(); }
+  } else if (m.k === 'hello' && o.role === 'host' && !o.playing) {
+    if (!o.seats || !o.seats[slot]) seatGuest(o, slot);
+    o.seats[slot].name = String(m.name || 'Friend').slice(0, 16);
+    sendLobby(o); renderLobby();
+  } else if (m.k === 'pref' && o.role === 'host' && !o.playing) {
+    if (changeSeat(o, slot, m.side === 'home' || m.side === 'away' ? m.side : null, Number.isInteger(m.pos) && m.pos >= 0 && m.pos < 5 ? m.pos : null)) { sendLobby(o); renderLobby(); }
+  }
   else if (m.k === 'start' && o.role === 'guest') startOnlineGuest(m);
   else if ((m.k === 'start' || m.k === 'watchstart') && o.role === 'watch' && !o.playing) startOnlineWatcher(m);
   else if (m.k === 'ready' && o.role === 'host' && o.playing && game && !o.ready) {
-    o.ready = true;
-    hud.hideToast();
-    game.begin();
-    sfx.cheer(0.8);
-  } else if (m.k === 'i' && o.role === 'host' && o.remote) o.remote.receive(m);
+    o.readySlots = o.readySlots || new Set(); o.readySlots.add(slot || 1);
+    // start once everyone has loaded
+    if (Object.keys(o.remotes || { 1: 1 }).every((s) => o.readySlots.has(Number(s)))) {
+      o.ready = true;
+      hud.hideToast();
+      game.begin();
+      sfx.cheer(0.8);
+    }
+  } else if (m.k === 'i' && o.role === 'host') { const r = (o.remotes && o.remotes[slot || 1]) || o.remote; if (r) r.receive(m); }
   else if (m.k === 's' && (o.role === 'guest' || o.role === 'watch') && game && game.guest) {
-    applySnapshot(game, m);
+    applySnapshot(game, m, o.role === 'guest' ? o.slot : -1);
     for (const ev of m.ev || []) guestEvent(ev);
   }
 }
@@ -2037,7 +2139,7 @@ function guestEvent(ev) {
   switch (ev.h) {
     case 'toast': hud.toast(...a); break;
     case 'hideToast': hud.hideToast(); break;
-    case 'feedback': hud.feedback(a[0], flip[a[1]] || a[1]); break; // good for them is bad for us
+    case 'feedback': hud.feedback(a[0], online && online.mySide && online.mySide === online.hostSide ? a[1] : flip[a[1]] || a[1]); break; // good for them is bad for us (unless we are on the host's team)
     case 'scored': { const p = g.playerById(a[2]); if (p) hud.scored(g.teams[a[0]], a[1], p); break; }
     case 'timeout': hud.timeout(g, g.teams[a[0]]); break;
     case 'hideTimeout': hud.hideTimeout(); break;
@@ -2050,7 +2152,7 @@ function guestEvent(ev) {
 function netHostTick(dt) {
   const o = online;
   o.acc += dt; o.statsT += dt;
-  if (o.acc < 1 / 30 || !o.peer) { if (!o.peer) o.queue.length = 0; return; }
+  if (o.acc < 1 / 30 || !o.peer) { if (!o.peer) o.queue.length = 0; return; }   // o.peer: anyone still connected
   o.acc = 0;
   const withStats = o.statsT >= 1;
   if (withStats) o.statsT = 0;
@@ -2069,14 +2171,32 @@ function netGuestTick(dt) {
   o.room.send(o.sender.message());
 }
 
-function peerGone(o, lostConnection = false) {
-  if (!o.playing) { o.peer = false; if (o.role === 'host' && !lostConnection) renderLobby(); return; }
+function peerGone(o, lostConnection = false, slot = 1) {
+  if (!o.playing) {
+    if (o.role === 'host' && o.seats) { delete o.seats[slot]; sendLobby(o); }
+    o.peer = !!(o.seats && seatList(o).some((x) => x.slot !== 0));
+    if (o.role === 'host' && !lostConnection) renderLobby();
+    return;
+  }
   if (o.role === 'host' && game && !game.guest) {
-    // Keep playing: the CPU takes over the other team
-    o.peer = false;
-    game.away.input = null; game.away.human = false;
-    if (game.state === 'intro') game.begin();
-    hud.toast('OPPONENT LEFT', 'The CPU has taken over their team', 3);
+    // Keep playing: the CPU takes over whoever left (their teammate, if any, carries on)
+    const who = o.seats && o.seats[slot] ? o.seats[slot].name : 'Your friend';
+    const r = o.remotes && o.remotes[slot];
+    for (const t of game.teams) {
+      if (r && t.input2 === r) { t.input2 = null; t.cp2 = null; t.lock2 = null; t.duo = false; }
+      if (r && t.input === r) {
+        t.input = t.input2; t.cp = t.cp2; t.lock = t.lock2; t.input2 = null; t.cp2 = null; t.lock2 = null; t.duo = false;
+        if (game.netSeats) for (const x of game.netSeats) if (x.side === (t === game.home ? 0 : 1) && x.which === 2) x.which = 1;
+      }
+      if (!t.input && !t.input2) t.human = false;
+      if (!r && t === game.away && !t.input2) { t.input = null; t.human = false; }
+    }
+    if (game.netSeats) game.netSeats = game.netSeats.filter((x) => x.slot !== slot);
+    if (o.remotes) delete o.remotes[slot];
+    if (o.seats) delete o.seats[slot];
+    o.peer = !!(o.remotes && Object.keys(o.remotes).length);
+    if (game.state === 'intro' && (!o.remotes || Object.keys(o.remotes).every((s) => o.readySlots && o.readySlots.has(Number(s))))) { o.ready = true; game.begin(); }
+    hud.toast(`${String(who).toUpperCase()} LEFT`, 'The CPU has taken over their player', 3);
   } else {
     hud.toast(lostConnection ? 'CONNECTION LOST' : 'HOST LEFT THE GAME', 'Returning to the menu…', 3);
     setTimeout(() => { if (online === o || !online) { quitToMenu(); openOnline(); onlineError(lostConnection ? 'Connection lost.' : 'The host left the game.'); } }, 2600);
@@ -2946,7 +3066,7 @@ function stepGame(dt) {
     guestFrame(game, dt);
     netGuestTick(dt);
   } else {
-    if (netPlaying() && online.remote) online.remote.tick();
+    if (netPlaying()) { if (online.remotes) for (const r of Object.values(online.remotes)) r.tick(); else if (online.remote) online.remote.tick(); }
     game.showBallMark = settings.ballMark !== false;
     game.update(dt * (attract ? 0.9 : settings.speed)); // overall game speed (Settings)
     if (game && netPlaying()) netHostTick(dt);
