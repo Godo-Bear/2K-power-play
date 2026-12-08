@@ -2600,6 +2600,31 @@ function saveBest(k, v) {
 function renderContestsHome() {
   const b = bestScores();
   $('#cstBest').textContent = `Best 3-point score: ${b.three ?? '-'} / 30   ·   Best dunk score: ${b.dunk ?? '-'} / 90`;
+  $('#drillList').innerHTML = Object.entries(DRILLS).map(([k, d]) => {
+    const best = b[`drill_${k}`];
+    return `<div class="drill"><span class="dr-ico">${d.icon}</span><span class="dr-txt"><b>${d.name}</b><small>${d.desc}</small><em>${best != null ? `Best ${best} · grade ${drillGrade(k, best)}` : 'Not tried yet'}</em></span>
+      <button class="primary" data-drill="${k}">Start</button><button data-board="${k}">Friends</button></div>`;
+  }).join('');
+  $$('#drillList [data-drill]').forEach((x) => x.addEventListener('click', () => { initAudio(); sfx.select(); startContest(x.dataset.drill); }));
+  $$('#drillList [data-board]').forEach((x) => x.addEventListener('click', () => { sfx.menu(); showDrillBoard(x.dataset.board, $('#drillBoard')); }));
+}
+// ---------- Practice drills ----------
+const DRILLS = {
+  ft: { name: 'Free-Throw Streak', icon: '🎯', desc: 'Make as many in a row as you can. One miss ends it (25 max).', grades: [20, 15, 10, 6, 3] },
+  spot: { name: 'Spot-Up Shooting', icon: '📍', desc: 'Two shots from each of five spots. Count your makes.', grades: [9, 8, 7, 5, 3] },
+  cross: { name: 'Crossover Pull-Up', icon: '🌀', desc: 'Eight reps: a dribble move, then shoot right away. Only makes off a move count.', grades: [7, 6, 5, 3, 2] },
+};
+function drillGrade(k, v) { const g = DRILLS[k].grades; return v >= g[0] ? 'A+' : v >= g[1] ? 'A' : v >= g[2] ? 'B' : v >= g[3] ? 'C' : v >= g[4] ? 'D' : 'F'; }
+async function showDrillBoard(k, box) {
+  box.hidden = false;
+  box.innerHTML = `<h4>${DRILLS[k].icon} ${DRILLS[k].name} · friends</h4><p class="hint">Loading…</p>`;
+  if (!auth.token || auth.offline) { box.innerHTML = `<h4>${DRILLS[k].name}</h4><p class="hint">Log in to compare scores with your friends.</p>`; return; }
+  try {
+    const r = await fetch(`/api/drills/board?drill=${k}`, { headers: { Authorization: `Bearer ${auth.token}` } });
+    const d = await r.json();
+    const rows = (d.board || []).map((x, i) => `<li class="${x.me ? 'me' : ''}"><span>${i + 1}</span><b>${esc(x.name)}${x.me ? ' (you)' : ''}</b><em>${x.best ?? '-'}${x.best != null ? ` · ${drillGrade(k, x.best)}` : ''}</em></li>`).join('');
+    box.innerHTML = `<h4>${DRILLS[k].icon} ${DRILLS[k].name} · friends</h4><ol>${rows || '<p class="hint">No scores yet. Be the first!</p>'}</ol>${(d.board || []).length <= 1 ? '<p class="hint">Add friends to see their scores here.</p>' : ''}`;
+  } catch { box.innerHTML = `<h4>${DRILLS[k].name}</h4><p class="hint">Could not load the leaderboard.</p>`; }
 }
 $('#tileDraft').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); renderDraft(); show('draft'); });
 
@@ -2725,7 +2750,15 @@ function startContest(kind) {
   const dir = game.user.dir;
   const me = game.user.players[0];
   contest = { kind, over: false, wait: 0, me, dir, lastShots: 0 };
-  if (kind === 'three') {
+  if (DRILLS[kind]) {
+    // Drills: a spot (or spots), a count, and for the crossover drill a move before every shot
+    const hx = dir * C.HOOP_X;
+    if (kind === 'ft') contest.spots = [new THREE.Vector3(hx - dir * 4.57, 0, 0)];
+    else if (kind === 'spot') contest.spots = [[5.6, -70], [5.8, -35], [6.0, 0], [5.8, 35], [5.6, 70]].map(([r, deg]) => new THREE.Vector3(hx - dir * r * Math.cos(deg * Math.PI / 180), 0, r * Math.sin(deg * Math.PI / 180)));
+    else contest.spots = [new THREE.Vector3(hx - dir * 7.4, 0, 1.5), new THREE.Vector3(hx - dir * 7.4, 0, -1.5)];
+    Object.assign(contest, { drill: kind, rack: 0, ball: 0, reps: 0, makes: 0, pts: 0, t: 999, started: true, pending: false, moneyNow: false, moveAt: -9, offMove: false, lastShot: '' });
+    contestSpot(true);
+  } else if (kind === 'three') {
     // Five racks around the arc, each with four balls worth 1 and a money ball worth 2
     const R = C.THREE_R + 0.45;
     contest.spots = [-80, -40, 0, 40, 80].map((deg) => {
@@ -2742,7 +2775,8 @@ function startContest(kind) {
   show(null);
   $('#hud').classList.add('show');
   renderContestPanel();
-  hud.toast(kind === 'three' ? '3-POINT CONTEST' : 'DUNK CONTEST', kind === 'three' ? 'Shoot from each rack. The last ball is worth 2.' : 'Pick a style and go. Three judges score each dunk.', 3);
+  if (DRILLS[kind]) hud.toast(DRILLS[kind].name.toUpperCase(), DRILLS[kind].desc, 3.5);
+  else hud.toast(kind === 'three' ? '3-POINT CONTEST' : 'DUNK CONTEST', kind === 'three' ? 'Shoot from each rack. The last ball is worth 2.' : 'Pick a style and go. Three judges score each dunk.', 3);
 }
 
 function contestSpot(first) {
@@ -2751,8 +2785,8 @@ function contestSpot(first) {
   c.me.pos.copy(s); c.me.vel.set(0, 0, 0);
   c.me.facing = c.me.targetFacing = Math.atan2(c.dir * C.HOOP_X - s.x, -s.z);
   g.forcePossession(c.me);
-  c.moneyNow = c.ball === 4;
-  if (!first && c.ball === 0) hud.toast(`RACK ${c.rack + 1} OF 5`, 'Next spot', 1.4);
+  c.moneyNow = !c.drill && c.ball === 4;
+  if (!first && c.ball === 0 && !c.drill) hud.toast(`RACK ${c.rack + 1} OF 5`, 'Next spot', 1.4);
 }
 
 function contestDunkPlace() {
@@ -2767,6 +2801,22 @@ function contestDunkPlace() {
 function contestEvent(type, d) {
   const c = contest;
   if (!c || c.over || !d.player || d.player !== c.me) return;
+  if (c.drill) {
+    if (type === 'move') c.moveAt = game.time;
+    else if (type === 'shot') { c.pending = true; c.offMove = game.time - c.moveAt < 1.6; c.reps++; }
+    else if ((type === 'score' || type === 'miss') && c.pending) {
+      c.pending = false; c.wait = 0;
+      const made = type === 'score', counts = c.drill !== 'cross' || c.offMove;
+      if (made && counts) { c.makes++; hud.feedback(c.drill === 'ft' ? `${c.makes} IN A ROW` : '+1', '#3dff7a'); }
+      else if (made && !counts) hud.feedback('DO A MOVE FIRST', '#ffd60a');
+      if (c.drill === 'ft' && !made) c.done = true;
+      if (c.drill === 'ft' && c.makes >= 25) c.done = true;
+      if (c.drill === 'spot' && c.reps >= 10) c.done = true;
+      if (c.drill === 'cross' && c.reps >= 8) c.done = true;
+      renderContestPanel();
+    }
+    return;
+  }
   if (c.kind === 'three') {
     if (type === 'shot') { c.pending = true; c.ball++; }
     else if (type === 'score' && c.pending) { if (d.pts === 3) { const v = c.moneyNow ? 2 : 1; c.pts += v; hud.feedback(c.moneyNow ? 'MONEY BALL! +2' : '+1', '#ffd60a'); } c.pending = false; c.wait = 0; }
@@ -2786,6 +2836,20 @@ function contestEvent(type, d) {
 function contestUpdate(dt) {
   const c = contest, g = game;
   if (!c || c.over || !g) return;
+  if (c.drill) {
+    const busy = g.ball.state === 'shot' || g.ball.state === 'pass';
+    const mine = g.ball.state === 'held' && g.ball.holder === c.me;
+    if (c.done && !busy && !c.pending) { finishContest(); return; }
+    if (!mine && !busy && !c.pending) {
+      c.wait += dt;
+      if (c.wait > 0.9) {
+        c.wait = 0;
+        c.rack = c.drill === 'spot' ? Math.floor(c.reps / 2) % c.spots.length : c.drill === 'cross' ? c.reps % c.spots.length : 0;
+        contestSpot(false);
+      }
+    }
+    return;
+  }
   if (c.kind === 'three') {
     if (c.started) c.t -= dt;
     if (g.state === 'live' && (c.pending || g.ball.state === 'shot')) c.started = true;
@@ -2845,6 +2909,12 @@ function renderContestPanel() {
   const p = $('#contestPanel'), c = contest;
   if (!c) { p.classList.remove('show'); return; }
   p.classList.add('show');
+  if (c.drill) {
+    const D = DRILLS[c.drill];
+    const of = c.drill === 'spot' ? ' / 10' : c.drill === 'cross' ? ' / 8' : '';
+    p.innerHTML = `<b>${D.icon} ${D.name}</b><div class="big">${c.makes}<small style="font-size:12px;color:var(--muted)">${of}</small></div><div>${c.drill === 'ft' ? 'Makes in a row' : `Shot ${Math.min(c.drill === 'spot' ? 10 : 8, c.reps + 1)} of ${c.drill === 'spot' ? 10 : 8}`}${c.drill === 'cross' ? ' · move, then shoot' : ''}</div>`;
+    return;
+  }
   if (c.kind === 'three') {
     const t = Math.max(0, c.t);
     p.innerHTML = `<b>3-Point Contest</b><div class="big">${c.pts} <small style="font-size:12px;color:var(--muted)">/ 30</small></div><div>Rack ${Math.min(5, c.rack + 1)} of 5 · Ball ${Math.min(5, c.ball + 1)} of 5${c.moneyNow ? ' · MONEY BALL' : ''} · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}</div>`;
@@ -2863,6 +2933,18 @@ function finishContest() {
   const c = contest;
   if (!c || c.over) return;
   c.over = true;
+  if (c.drill) {
+    const k = c.drill, score = c.makes, grade = drillGrade(k, score);
+    const newBest = saveBest(`drill_${k}`, score);
+    $('#crTitle').textContent = `${DRILLS[k].name} · ${grade}`;
+    $('#crBody').innerHTML = `<div class="drill-grade g${grade.replace('+', 'p')}">${grade}</div><div class="line"><span>Your score</span><b>${score}${newBest ? ' · NEW BEST' : ''}</b></div><div class="drill-board" id="crBoard"></div>`;
+    $('#contestPanel').classList.remove('show');
+    sfx.cheer(grade.startsWith('A') ? 1 : 0.5);
+    const post = auth.token && !auth.offline ? fetch('/api/drills/score', { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ drill: k, score }) }).catch(() => null) : Promise.resolve();
+    post.then(() => showDrillBoard(k, $('#crBoard')));
+    setTimeout(() => { if (contest === c) show('contestResult'); }, 900);
+    return;
+  }
   const isThree = c.kind === 'three';
   const score = isThree ? c.pts : +c.scores.reduce((a, s) => a + s.total, 0).toFixed(1);
   const newBest = saveBest(isThree ? 'three' : 'dunk', score);

@@ -1502,3 +1502,25 @@ html[data-contrast="1"] .hint, html[data-contrast="1"] .t-sub { color: #e6ecf8 !
 .hero-event small { color: #ff7ab8 !important; }
 .hero-event > i { font-style: normal; font-size: 24px; color: #ff7ab8; }
 .hero-event + .hero-cont { margin-top: 8px; }
+
+/* ---------- Practice drills ---------- */
+.drills { display: grid; gap: 8px; width: 100%; max-width: 760px; }
+.drill { display: grid; grid-template-columns: 44px 1fr auto auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.drill .dr-ico { font-size: 26px; text-align: center; }
+.drill .dr-txt { display: flex; flex-direction: column; min-width: 0; }
+.drill .dr-txt small { color: #c6cfe2; font-size: 12px; }
+.drill .dr-txt em { font-style: normal; font-size: 11px; color: #ffd60a; font-weight: 800; }
+.drill button { padding: 8px 14px; }
+.drill-board { width: 100%; max-width: 760px; margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.drill-board h4 { margin: 0 0 6px; }
+.drill-board ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.drill-board li { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.04); }
+.drill-board li.me { background: rgba(53,240,255,0.12); }
+.drill-board li span { color: var(--muted); font-weight: 900; } .drill-board li em { font-style: normal; color: #ffd60a; font-weight: 800; }
+.drill-grade { font-family: var(--display); font-size: 76px; line-height: 1; text-align: center; margin: 4px 0 8px; animation: lvlPop .6s both; }
+.drill-grade.gAp, .drill-grade.gA { color: #3dff7a; } .drill-grade.gB { color: #35f0ff; } .drill-grade.gC { color: #ffd60a; } .drill-grade.gD, .drill-grade.gF { color: #ff8c1a; }
+@media (max-width: 560px) { .drill { grid-template-columns: 36px 1fr; } .drill button { grid-column: span 1; } }
+.drill button { border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,0.08); color: #fff; font-weight: 800; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.drill button.primary { background: linear-gradient(90deg, var(--accent), #3c8bff); color: #031018; border-color: transparent; }
+.drill button:hover { border-color: var(--accent); }
+#contests { background: rgba(3,5,10,0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); overflow-y: auto; justify-content: flex-start; padding-top: max(20px, 4vh); }

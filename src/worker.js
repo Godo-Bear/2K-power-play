@@ -404,6 +404,13 @@ export class User extends DurableObject {
     await this.ctx.storage.put(`chat:${other}`, l);
     return true;
   }
+  // Practice drills: the best score in each
+  async drillsGet() { return (await this.ctx.storage.get('drills')) || {}; }
+  async drillPut(drill, score) {
+    const m = (await this.ctx.storage.get('drills')) || {};
+    if (!(m[drill] >= score)) { m[drill] = score; await this.ctx.storage.put('drills', m); }
+    return m[drill];
+  }
   // Game invites from friends: one per friend, kept for a few minutes
   async inviteSet(from, room) {
     const m = (await this.ctx.storage.get('invites')) || {};
@@ -961,6 +968,31 @@ async function handleFriends(request, env, path) {
   return json({ error: 'not-found' }, 404);
 }
 
+// ---------- Practice drills: your best scores, and a leaderboard of you and your friends ----------
+const DRILLS = new Set(['ft', 'spot', 'cross']);
+async function handleDrills(request, env, path, url) {
+  const me = await authenticate(env, bearer(request));
+  if (!me) return json({ error: 'not-logged-in' }, 401);
+  const mine = userStub(env, me);
+  if (path === '/api/drills/score') {
+    if (request.method !== 'POST') return json({ error: 'method' }, 405);
+    const lim = await env.USERS.get(env.USERS.idFromName(RL_ID)).rateHit('drill:' + me, 60, 60 * 60 * 1000);
+    if (lim) return json({ error: 'slow-down', retry: lim }, 429);
+    const body = await readJson(request, 200);
+    const drill = body && body.drill, score = body && Number(body.score);
+    if (!DRILLS.has(drill) || !Number.isInteger(score) || score < 0 || score > 25) return json({ error: 'bad' }, 400);
+    return json({ best: await mine.drillPut(drill, score) });
+  }
+  const drill = url.searchParams.get('drill');
+  if (!DRILLS.has(drill)) return json({ error: 'bad' }, 400);
+  const st = await mine.social();
+  const rows = await Promise.all([me, ...st.friends.slice(0, 60)].map(async (name) => {
+    const m = await userStub(env, name).drillsGet();
+    return { name, best: m[drill] ?? null, me: name === me };
+  }));
+  return json({ board: rows.filter((r) => r.best != null || r.me).sort((a, b) => (b.best ?? -1) - (a.best ?? -1)) });
+}
+
 // ---------- Online rooms ----------
 export class Room extends DurableObject {
   async fetch(request) {
@@ -1059,6 +1091,7 @@ export default {
     if (path === '/api/inbox' || path === '/api/inbox/claim') return handleInbox(request, env, path);
     if (path.startsWith('/api/ranked/')) return handleRanked(request, env, path);
     if (path === '/api/friends' || path.startsWith('/api/friends/') || path === '/api/chat') return handleFriends(request, env, path);
+    if (path === '/api/drills/score' || path === '/api/drills/board') return handleDrills(request, env, path, url);
     if (path === '/api/announcements' && request.method === 'GET') return json({ items: await adminStub(env).activeAnnouncements() });
     if (path.startsWith('/api/')) return new Response('Not found', { status: 404 });
     return env.ASSETS.fetch(request);
