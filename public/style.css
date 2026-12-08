@@ -1477,3 +1477,20 @@ html[data-contrast="1"] .tile, html[data-contrast="1"] button, html[data-contras
 html[data-contrast="1"] .tile { background: #0d1322 !important; }
 html[data-contrast="1"] :focus-visible { outline: 3px solid #ffd60a !important; outline-offset: 2px; }
 html[data-contrast="1"] .hint, html[data-contrast="1"] .t-sub { color: #e6ecf8 !important; }
+
+/* ---------- Badges ---------- */
+.bdg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.bdg { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); animation: asIn .4s calc(var(--i) * 0.04s) both; }
+.bdg .bdg-ico { font-size: 28px; filter: grayscale(1) opacity(.45); }
+.bdg b { font-family: var(--display); font-style: italic; text-transform: uppercase; }
+.bdg em { font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.bdg small { font-size: 11px; color: #c6cfe2; }
+.bdg-bar { position: relative; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.bdg-bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(90deg, #7a5bff, #ff2e88); }
+.bdg.t1, .card-badges .t1 { --bc: #cd7f32; } .bdg.t2, .card-badges .t2 { --bc: #c0c7d4; } .bdg.t3, .card-badges .t3 { --bc: #ffd60a; } .bdg.t4, .card-badges .t4 { --bc: #b48cff; }
+.bdg[class*="t1"], .bdg[class*="t2"], .bdg[class*="t3"], .bdg[class*="t4"] { border-color: var(--bc); box-shadow: inset 0 0 24px color-mix(in srgb, var(--bc) 18%, transparent); }
+.bdg.t1 .bdg-ico, .bdg.t2 .bdg-ico, .bdg.t3 .bdg-ico, .bdg.t4 .bdg-ico { filter: none; }
+.bdg.t1 em, .bdg.t2 em, .bdg.t3 em, .bdg.t4 em { color: var(--bc); }
+.card-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 4px 0; }
+.card-badges i { font-style: normal; font-size: 13px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,0.35); border: 2px solid var(--bc); }
+.badge-new { border-left-color: #b48cff !important; animation: lvlPop .6s .4s both; }

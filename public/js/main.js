@@ -1701,6 +1701,12 @@ function hookFx(g) {
   g.tally = { dunks: 0 };
   g.on((type, d) => {
     if (type === 'score' && d.kind === 'dunk' && d.team === g.user) g.tally.dunks++;
+    // your career player's dunks and clutch baskets, for badges
+    if (type === 'score' && d.player && d.player.data && d.player.data.isMe) {
+      if (d.kind === 'dunk') g.tally.meDunks = (g.tally.meDunks || 0) + 1;
+      const margin = Math.abs(g.home.score - g.away.score);
+      if (g.period >= 4 && g.gameClock <= 120 && margin <= 5) g.tally.meClutch = (g.tally.meClutch || 0) + 1;
+    }
     // a picture of your team's big plays, for Moments
     if ((type === 'score' || type === 'block' || type === 'steal') && g === game && !g.opts.attract && g.reel && g.reel.length) {
       const e = g.reel[g.reel.length - 1];
@@ -2271,6 +2277,7 @@ function cardHTML(c, teamIdx) {
     <div class="top"><div class="ovr">${ovr}<small>${['PG', 'SG', 'SF', 'PF', 'C'][c.pos]}</small></div><span class="tier">${t.name}</span></div>
     ${face}
     <div class="name">${esc(c.first || 'Your')} ${esc(c.last || 'Player')}<small>${Season.ARCHETYPES[c.archetype].label}${team ? ` · ${team.name}` : ''}</small></div>
+    ${Season.badgeList(c).some((b) => b.tier) ? `<div class="card-badges">${Season.badgeList(c).filter((b) => b.tier).map((b) => `<i class="t${b.tier}" title="${esc(b.name)} · ${Season.BADGE_TIERS[b.tier]}">${b.icon}</i>`).join('')}</div>` : ''}
     <div class="attrs"><span><b>${r.three}</b>3PT</span><span><b>${r.inside}</b>FIN</span><span><b>${r.pass}</b>PAS</span><span><b>${r.handle}</b>HND</span><span><b>${r.def}</b>DEF</span><span><b>${r.reb}</b>REB</span></div>
   </div>`;
 }
@@ -2430,7 +2437,7 @@ function renderHub() {
   }
 
   // Tabs
-  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ['tactics', 'Tactics'], ['kit', 'Kit'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
+  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['badges', 'Badges'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ['tactics', 'Tactics'], ['kit', 'Kit'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
   $('#hubTabs').innerHTML = tabs.map(([k, l]) => `<button class="${k === hubTab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
   $$('#hubTabs button').forEach((b) => b.addEventListener('click', () => { hubTab = b.dataset.k; sfx.menu(); renderHub(); }));
   const body = $('#hubTab');
@@ -2482,6 +2489,12 @@ function renderHub() {
       const before = Season.tier(Season.careerOvr(c)).name;
       if (Season.upgrade(s, b.dataset.k)) { if (Season.tier(Season.careerOvr(c)).name !== before) sfx.levelUp(); else sfx.select(); renderHub(); }
     }));
+  } else if (hubTab === 'badges') {
+    const list = Season.badgeList(s.career);
+    body.innerHTML = `<p class="hint" style="text-align:left;margin:0 0 10px">Badges are earned on the court, not bought: do the thing in games (played or simulated) and the badge levels up from Bronze to Silver, Gold and Hall of Fame. Each level adds to the ratings it covers.</p><div class="bdg-grid">${list.map((b, i) => {
+      const pct = b.next ? Math.round(((b.value - b.prev) / (b.next - b.prev)) * 100) : 100;
+      return `<div class="bdg t${b.tier}" style="--i:${i}"><span class="bdg-ico">${b.icon}</span><b>${esc(b.name)}</b><em>${b.tier ? Season.BADGE_TIERS[b.tier] : 'Locked'}${b.tier ? ` · +${Season.BADGE_BOOST[b.tier]} ${b.attrs.map((a) => a.toUpperCase()).join('/')}` : ''}</em><span class="bdg-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span><small>${b.next ? `${b.value} / ${b.next} ${esc(b.what)} for ${Season.BADGE_TIERS[b.tier + 1]}` : `${b.value} ${esc(b.what)} · maxed out`}</small></div>`;
+    }).join('')}</div>`;
   } else if (hubTab === 'sponsors') {
     const c = s.career;
     body.innerHTML = `<p class="hint" style="text-align:left;margin:0 0 8px">Sponsors pay Rep Points every game you play and put their shoes on your player. One deal at a time; a first signing pays a bonus. Earn offers with milestones.</p><div class="spons">${Season.sponsorOffers(c).map((sp) =>
@@ -2939,9 +2952,10 @@ function recordSessionGame(g, winner) {
   if (!s.career) return '';
   const me = everyone(g.user).find((p) => p.data.isMe);
   if (!me) return '';
-  const r = Season.careerReward(s, me.stats, winner.isUser);
+  const r = Season.careerReward(s, { ...me.stats, dunks: (g.tally && g.tally.meDunks) || 0, clutch: (g.tally && g.tally.meClutch) || 0 }, winner.isUser);
   sfx.levelUp();
-  return `<div class="reward"><span class="grade">${r.grade}</span><div><small>Your game grade</small><b>${me.stats.pts} PTS · ${me.stats.reb} REB · ${me.stats.ast} AST</b><br><span class="rp">+${r.rp} Rep Points${r.pay ? ` (incl. +${r.pay} sponsor)` : ``}</span></div></div>`;
+  const badges = (r.badges || []).map((b) => `<div class="pog badge-new"><span class="big">${b.icon}</span><div><small>Badge earned</small><b>${esc(b.name)} · ${b.tier}</b><br><span>Your ratings get a little boost</span></div></div>`).join('');
+  return `<div class="reward"><span class="grade">${r.grade}</span><div><small>Your game grade</small><b>${me.stats.pts} PTS · ${me.stats.reb} REB · ${me.stats.ast} AST</b><br><span class="rp">+${r.rp} Rep Points${r.pay ? ` (incl. +${r.pay} sponsor)` : ``}</span></div></div>${badges}`;
 }
 
 // ---------- Season awards and the All-Star break ----------

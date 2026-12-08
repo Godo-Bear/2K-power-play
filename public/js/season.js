@@ -429,7 +429,31 @@ export function extraStyles(c) { return (c.styles || []).filter((k) => ARCHETYPE
 export function effectiveRatings(c) {
   const r = { ...c.ratings };
   for (const k of extraStyles(c)) for (const [a, v] of Object.entries(ARCHETYPES[k].boost)) r[a] = Math.min(99, r[a] + Math.round(v * 0.4));
+  // badges earned on the court add a little on top
+  for (const b of badgeList(c)) if (b.tier > 0) for (const a of b.attrs) r[a] = Math.min(99, (r[a] || 60) + BADGE_BOOST[b.tier]);
   return r;
+}
+
+// ---------- Badges: earned by what your player does in games (Bronze, Silver, Gold, Hall of Fame) ----------
+export const BADGE_TIERS = ['', 'Bronze', 'Silver', 'Gold', 'Hall of Fame'];
+export const BADGE_BOOST = [0, 1, 2, 3, 5];
+export const BADGES = [
+  { id: 'deadeye', name: 'Deadeye', icon: '🎯', stat: 'tpm', what: 'threes made', at: [15, 40, 90, 180], attrs: ['three'] },
+  { id: 'posterizer', name: 'Posterizer', icon: '🔥', stat: 'dunks', what: 'dunks', at: [5, 15, 35, 70], attrs: ['dunk'] },
+  { id: 'lockdown', name: 'Lockdown', icon: '🛡️', stat: 'stl', what: 'steals', at: [8, 25, 55, 110], attrs: ['steal', 'def'] },
+  { id: 'rim', name: 'Rim Protector', icon: '🛑', stat: 'blk', what: 'blocks', at: [6, 18, 40, 80], attrs: ['block'] },
+  { id: 'glass', name: 'Glass Cleaner', icon: '🙌', stat: 'reb', what: 'rebounds', at: [40, 120, 260, 500], attrs: ['reb'] },
+  { id: 'general', name: 'Floor General', icon: '🧠', stat: 'ast', what: 'assists', at: [30, 90, 200, 400], attrs: ['pass'] },
+  { id: 'clutch', name: 'Clutch', icon: '🧊', stat: 'clutch', what: 'baskets in the last 2 minutes of a close game', at: [2, 6, 15, 30], attrs: ['mid', 'three'] },
+  { id: 'bucket', name: 'Bucket Getter', icon: '💰', stat: 'g20', what: '20-point games', at: [1, 4, 10, 25], attrs: ['mid', 'inside'] },
+];
+export function badgeList(c) {
+  const t = (c && c.totals) || {};
+  return BADGES.map((b) => {
+    const v = t[b.stat] || 0;
+    const tier = b.at.filter((x) => v >= x).length;
+    return { ...b, value: v, tier, next: tier < 4 ? b.at[tier] : null, prev: tier ? b.at[tier - 1] : 0 };
+  });
 }
 export function toggleStyle(s, key) {
   const c = s.career;
@@ -508,12 +532,16 @@ export function careerReward(s, line, won) {
   const sp = sponsorOf(c), pay = sp ? sp.pay : 0;
   const rp = Math.round(8 + gradeBonus + (won ? 10 : 0) + Math.min(20, score * 0.5)) + pay;
   c.rp += rp; c.earned += rp; c.games++;
+  const before = badgeList(c).map((b) => b.tier);
   for (const k of ['pts', 'reb', 'ast', 'stl', 'blk']) c.totals[k] += line[k];
+  for (const k of ['tpm', 'dunks', 'clutch']) c.totals[k] = (c.totals[k] || 0) + (line[k] || 0);
+  if (line.pts >= 20) c.totals.g20 = (c.totals.g20 || 0) + 1;
+  const badges = badgeList(c).filter((b, i) => b.tier > before[i]).map((b) => ({ name: b.name, icon: b.icon, tier: BADGE_TIERS[b.tier] }));
   c.best.pts = Math.max(c.best.pts, line.pts);
   c.log.unshift({ pts: line.pts, reb: line.reb, ast: line.ast, grade, rp, won });
   c.log = c.log.slice(0, 8);
   save(s);
-  return { grade, rp, pay };
+  return { grade, rp, pay, badges };
 }
 
 // Roll into a new season with the same player
