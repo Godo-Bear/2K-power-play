@@ -729,16 +729,21 @@ function updateOverlays(player, dt, state, speed, ctx) {
   }
   if (!ctx.overlays) { for (const k of ['jumpshot', 'dribbleLeft', 'dribbleRight']) if (O[k]) O[k].w = 0; return res; }
   const shooting = (state === 'shoot' || state === 'ft') && !!O.jumpshot && !(ctx.pumpT > 0);
+  const pumping = !!O.jumpshot && ctx.pumpT > 0 && ctx.hasBall && !shooting;
   const dribbling = !shooting && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0)
     && (state === 'dribble' || state === 'idle' || state === 'walk' || state === 'run');
   const dk = (ctx.ballSide || 1) > 0 ? 'dribbleLeft' : 'dribbleRight';   // +x is the player's left
   for (const name of ORDER) {
     const o = O[name];
     if (!o || name === 'run' || name === 'jump') continue;   // handled above
-    const want = name === 'jumpshot' ? shooting : dribbling && name === dk;
+    const want = name === 'jumpshot' ? shooting || pumping : dribbling && name === dk;
     o.w += ((want ? 1 : 0) - o.w) * Math.min(1, dt * (want ? 14 : 9));
     if (o.w < 0.005) { o.w = 0; continue; }
-    if (name === 'jumpshot') {
+    if (name === 'jumpshot' && pumping) {
+      // Pump fake: the real shot motion up toward the set point and straight back down
+      const u = Math.max(0, Math.min(1, 1 - ctx.pumpT / 0.45));
+      applyOverlay(o, SHOT.set * 0.82 * Math.sin(u * Math.PI), o.w, false);
+    } else if (name === 'jumpshot') {
       // Up to the set point while the shot is held (timed to the meter's ideal release), then the release and follow-through
       if (ctx.released) { if (player.relAt == null) player.relAt = player.life; } else player.relAt = null;
       // the shooter's own form: a quick release reaches the set point early and waits there; a slow one glides up to it
@@ -754,7 +759,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
       applyOverlay(o, (DRIB.top + (ph / Math.PI) * per) % o.dur, o.w, speed > 0.6);   // moving: arms only, the legs and lean stay procedural
     }
   }
-  if (shooting || dribbling) res.arms = true;
+  if (shooting || dribbling || pumping) res.arms = true;
   if (shooting) res.legs = false;    // the jump shot's legs stay procedural (the game does the jump)
   return res;
 }
@@ -773,6 +778,26 @@ function recordBallHold(player, ctx, state) {
     if (two) _ov.add(_ov2).multiplyScalar(0.5);
     const r = player.root.position;
     player.ballHold = { kind: 'dunk', x: _ov.x - r.x, y: _ov.y + (two ? 0.06 : 0.1) - r.y, z: _ov.z - r.z };
+    return;
+  }
+  const r0 = player.root.position;
+  if (state === 'layup' && !ctx.released) {
+    // A finish: in both hands through the gather, then in the finishing hand (a floater keeps the guide hand on longer)
+    h.updateMatrix(); h.matrixWorld.multiplyMatrices(player.root.matrixWorld, h.matrix);
+    const [kr, kl] = player.knuckles, top = h.children[0] || h;
+    refreshDown(top, kr); refreshDown(top, kl);
+    _ov.setFromMatrixPosition(kr.matrixWorld); _ov2.setFromMatrixPosition(kl.matrixWorld);
+    const both = (ctx.actionT || 0) < (ctx.style === 'floater' ? 0.22 : 0.13);
+    const k = both ? _ov.add(_ov2).multiplyScalar(0.5) : player.finishHand === 'left' ? _ov2 : _ov;
+    player.ballHold = { kind: 'finish', x: k.x - r0.x, y: k.y + (both ? 0.02 : 0.1) - r0.y, z: k.z - r0.z };
+    return;
+  }
+  if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0) && !ctx.airborne && !(O && O.jumpshot && O.jumpshot.w > 0.6)) {
+    h.updateMatrix(); h.matrixWorld.multiplyMatrices(player.root.matrixWorld, h.matrix);
+    const [kr, kl] = player.knuckles, top = h.children[0] || h;
+    refreshDown(top, kr); refreshDown(top, kl);
+    _ov.setFromMatrixPosition(kr.matrixWorld).add(_ov2.setFromMatrixPosition(kl.matrixWorld)).multiplyScalar(0.5);
+    player.ballHold = { kind: 'hands', x: _ov.x - r0.x, y: _ov.y + 0.05 - r0.y, z: _ov.z - r0.z };
     return;
   }
   if (!O) return;
@@ -892,6 +917,112 @@ function sampleKeys(keys, t) {
   const u = Math.max(0, Math.min(1, (t - t0) / (t1 - t0))), s = u * u * (3 - 2 * u);
   const mix = (a, b) => (a && b ? [_nv(a[0].map((v, n) => v + (b[0][n] - v) * s)), _nv(a[1].map((v, n) => v + (b[1][n] - v) * s))] : (s < 0.5 ? a : b));
   return { aL: mix(A.aL, B.aL), aR: mix(A.aR, B.aR), lL: mix(A.lL, B.lL), lR: mix(A.lR, B.lR) };
+}
+
+// ---------- Finishes at the rim: keyframes for a right-handed finish (mirrored for the left hand) ----------
+// Timed to the game: the player leaves the floor when the move starts, the ball is released at 0.3 s and he lands at
+// about 0.74 s. Arms and legs are [upper, lower] directions in player space (+x his left, +y up, +z forward).
+const FL = {   // legs
+  plantL: [L_([0.07, -0.9, 0.42], [0.02, -0.96, -0.28]), L_([-0.07, -0.97, -0.25], [-0.02, -0.9, -0.44])],    // last step down on the left foot
+  driveR: [L_([0.06, -0.99, -0.14], [0.02, -0.9, -0.43]), L_([-0.08, -0.48, 0.88], [-0.02, -0.98, 0.2])],     // left foot pushes off, right knee drives up
+  peakR: [L_([0.06, -0.98, -0.08], [0.02, -0.92, -0.38]), L_([-0.08, -0.22, 0.97], [-0.02, -0.98, 0.16])],    // right knee as high as it goes
+  float: [L_([0.08, -0.93, 0.2], [0.02, -0.97, -0.24]), L_([-0.08, -0.62, 0.78], [-0.02, -0.99, 0.1])],
+  reach: [L_([0.09, -0.92, 0.38], [0.02, -0.99, 0.1]), L_([-0.09, -0.9, 0.42], [-0.02, -0.99, 0.08])],        // both feet reaching down to land
+  splitL: [L_([0.42, -0.9, 0.1], [0.15, -0.98, -0.1]), L_([-0.1, -0.97, -0.2], [-0.03, -0.93, -0.36])],       // a long step out to his left (euro)
+};
+const FA = {   // arms
+  gatherR: { aR: L_([-0.32, -0.72, 0.62], [-0.12, 0.25, 0.96]), aL: L_([0.2, -0.68, 0.7], [-0.4, 0.22, 0.89]) },   // ball at the right hip, left hand on it
+  chestR: { aR: L_([-0.36, -0.12, 0.92], [-0.12, 0.86, 0.5]), aL: L_([0.18, -0.08, 0.98], [-0.42, 0.72, 0.55]) },  // carried up past the chest
+  reachR: { aR: L_([-0.15, 0.9, 0.41], [-0.05, 0.97, 0.24]), aL: L_([0.58, -0.05, 0.81], [0.25, 0.42, 0.87]) },    // full extension, the off arm bent, guarding
+  flickR: { aR: L_([-0.13, 0.94, 0.32], [-0.04, 0.72, 0.69]), aL: L_([0.6, -0.12, 0.79], [0.32, 0.32, 0.89]) },     // the wrist rolls over, the ball is gone
+  downR: { aR: L_([-0.3, 0.42, 0.86], [-0.12, 0.62, 0.78]), aL: L_([0.5, -0.45, 0.74], [0.32, -0.05, 0.95]) },
+  landR: { aR: L_([-0.42, -0.82, 0.4], [-0.22, -0.48, 0.85]), aL: L_([0.42, -0.82, 0.4], [0.22, -0.48, 0.85]) },   // arms come down and out to land
+};
+const legsOf = (k) => ({ lL: k[0], lR: k[1] });
+const FIN_KEYS = {
+  layup: [
+    [0.0, { ...FA.gatherR, ...legsOf(FL.plantL) }],
+    [0.08, { ...FA.gatherR, ...legsOf(FL.driveR) }],
+    [0.16, { ...FA.chestR, ...legsOf(FL.peakR) }],
+    [0.27, { ...FA.reachR, ...legsOf(FL.peakR) }],
+    [0.34, { ...FA.flickR, ...legsOf(FL.peakR) }],
+    [0.48, { ...FA.downR, ...legsOf(FL.float) }],
+    [0.64, { ...FA.landR, ...legsOf(FL.reach) }],
+  ],
+  // the euro: a long step out to the side with the ball carried low and away, then up and in
+  euro: [
+    [0.0, { ...FA.gatherR, ...legsOf(FL.plantL) }],
+    [0.1, { aR: L_([-0.5, -0.7, 0.5], [-0.3, 0.1, 0.95]), aL: L_([0.05, -0.65, 0.76], [-0.55, 0.15, 0.82]), ...legsOf(FL.splitL) }],
+    [0.2, { ...FA.chestR, ...legsOf(FL.driveR) }],
+    [0.29, { ...FA.reachR, ...legsOf(FL.peakR) }],
+    [0.36, { ...FA.flickR, ...legsOf(FL.peakR) }],
+    [0.5, { ...FA.downR, ...legsOf(FL.float) }],
+    [0.64, { ...FA.landR, ...legsOf(FL.reach) }],
+  ],
+  // the reverse: under the rim with his back to it, the ball goes up over his head and back off the far side
+  reverse: [
+    [0.0, { ...FA.gatherR, ...legsOf(FL.plantL) }],
+    [0.1, { ...FA.chestR, ...legsOf(FL.driveR) }],
+    [0.2, { aR: L_([-0.2, 0.86, -0.47], [-0.08, 0.9, -0.42]), aL: L_([0.5, -0.35, 0.79], [-0.1, 0.35, 0.93]), ...legsOf(FL.peakR) }],
+    [0.3, { aR: L_([-0.15, 0.84, -0.52], [-0.05, 0.6, -0.8]), aL: L_([0.55, -0.3, 0.78], [0.0, 0.35, 0.94]), ...legsOf(FL.peakR) }],
+    [0.48, { aR: L_([-0.45, 0.1, -0.2], [-0.25, -0.1, 0.55]), aL: L_([0.48, -0.55, 0.68], [0.28, -0.15, 0.95]), ...legsOf(FL.float) }],
+    [0.64, { ...FA.landR, ...legsOf(FL.reach) }],
+  ],
+  // the floater: a soft one-hand push from above the forehead, both knees a little bent as he floats
+  floater: [
+    [0.0, { aR: L_([-0.3, -0.45, 0.84], [-0.1, 0.45, 0.89]), aL: L_([0.22, -0.4, 0.89], [-0.38, 0.4, 0.83]), lL: L_([0.07, -0.93, 0.32], [0.02, -0.97, -0.24]), lR: L_([-0.07, -0.95, -0.2], [-0.02, -0.9, -0.42]) }],
+    [0.14, { aR: L_([-0.22, 0.62, 0.75], [-0.06, 0.96, 0.27]), aL: L_([0.18, 0.58, 0.79], [-0.2, 0.9, 0.38]), ...legsOf(FL.float) }],
+    [0.28, { aR: L_([-0.16, 0.74, 0.65], [-0.05, 0.72, 0.69]), aL: L_([0.42, 0.42, 0.8], [0.22, 0.66, 0.72]), ...legsOf(FL.float) }],
+    [0.42, { aR: L_([-0.16, 0.78, 0.6], [-0.04, 0.5, 0.86]), aL: L_([0.48, -0.3, 0.82], [0.3, 0.12, 0.95]), ...legsOf(FL.float) }],
+    [0.6, { ...FA.landR, ...legsOf(FL.reach) }],
+  ],
+};
+// Leaning through a finish (+ forward): into the gather, upright at the top, a little forward to land
+const FIN_LEAN = { layup: [[0, 0.2], [0.14, 0.08], [0.3, -0.04], [0.5, 0.02], [0.7, 0.12]], floater: [[0, 0.14], [0.2, -0.02], [0.4, -0.06], [0.65, 0.08]], reverse: [[0, 0.18], [0.2, -0.12], [0.35, -0.16], [0.6, 0.08]] };
+FIN_LEAN.euro = FIN_LEAN.layup;
+export function finishLean(style, t) { return sampleCurve(FIN_LEAN[style] || FIN_LEAN.layup, t); }
+// Mirror a pose left to right (a left-handed finish)
+const mx = (k) => (k ? [[-k[0][0], k[0][1], k[0][2]], k[1] === 'ball' ? 'ball' : [-k[1][0], k[1][1], k[1][2]]] : k);
+function mirrorPose(k) { return { aL: mx(k.aR), aR: mx(k.aL), lL: mx(k.lR), lR: mx(k.lL) }; }
+
+// ---------- Celebrations: who does what after a basket ----------
+// Each is a short loop of keyframes (seconds). The scorer picks one by the kind of basket; teammates clap or point at him.
+const CEL = {
+  flex: { len: 1.0, keys: [
+    [0, { aL: L_([0.97, -0.12, 0.2], [0.12, 0.96, -0.25]), aR: L_([-0.97, -0.12, 0.2], [-0.12, 0.96, -0.25]) }],
+    [0.5, { aL: L_([0.97, -0.02, 0.22], [0.02, 0.99, -0.12]), aR: L_([-0.97, -0.02, 0.22], [-0.02, 0.99, -0.12]) }],
+    [1.0, { aL: L_([0.97, -0.12, 0.2], [0.12, 0.96, -0.25]), aR: L_([-0.97, -0.12, 0.2], [-0.12, 0.96, -0.25]) }]], lean: -0.1 },
+  roar: { len: 1.2, keys: [
+    [0, { aL: L_([0.72, -0.6, 0.35], [0.5, -0.1, 0.86]), aR: L_([-0.72, -0.6, 0.35], [-0.5, -0.1, 0.86]) }],
+    [0.6, { aL: L_([0.8, -0.5, 0.33], [0.55, 0.1, 0.83]), aR: L_([-0.8, -0.5, 0.33], [-0.55, 0.1, 0.83]) }],
+    [1.2, { aL: L_([0.72, -0.6, 0.35], [0.5, -0.1, 0.86]), aR: L_([-0.72, -0.6, 0.35], [-0.5, -0.1, 0.86]) }]], lean: -0.16 },
+  three: { len: 1.4, keys: [   // three fingers held high
+    [0, { aR: L_([-0.25, 0.96, 0.1], [-0.08, 0.99, 0.08]), aL: L_([0.4, -0.85, 0.35], [0.2, -0.5, 0.85]) }],
+    [0.7, { aR: L_([-0.3, 0.94, 0.15], [-0.12, 0.98, 0.15]), aL: L_([0.42, -0.83, 0.37], [0.22, -0.45, 0.86]) }],
+    [1.4, { aR: L_([-0.25, 0.96, 0.1], [-0.08, 0.99, 0.08]), aL: L_([0.4, -0.85, 0.35], [0.2, -0.5, 0.85]) }]], lean: -0.04 },
+  point: { len: 1.4, keys: [   // pointing to the sky
+    [0, { aR: L_([-0.1, 0.85, 0.52], [-0.04, 0.9, 0.44]), aL: L_([0.3, -0.9, 0.3], [0.1, -0.6, 0.8]) }],
+    [0.7, { aR: L_([-0.12, 0.9, 0.42], [-0.05, 0.95, 0.3]), aL: L_([0.32, -0.88, 0.34], [0.12, -0.55, 0.83]) }],
+    [1.4, { aR: L_([-0.1, 0.85, 0.52], [-0.04, 0.9, 0.44]), aL: L_([0.3, -0.9, 0.3], [0.1, -0.6, 0.8]) }]], lean: 0 },
+  chest: { len: 0.6, keys: [   // a thump on the chest
+    [0, { aR: L_([-0.55, -0.45, 0.7], [0.72, 0.42, 0.55]), aL: L_([0.3, -0.92, 0.25], [0.15, -0.7, 0.7]) }],
+    [0.3, { aR: L_([-0.6, -0.3, 0.74], [0.78, 0.35, 0.52]), aL: L_([0.3, -0.92, 0.25], [0.15, -0.7, 0.7]) }],
+    [0.6, { aR: L_([-0.55, -0.45, 0.7], [0.72, 0.42, 0.55]), aL: L_([0.3, -0.92, 0.25], [0.15, -0.7, 0.7]) }]], lean: -0.06 },
+  clap: { len: 0.42, keys: [
+    [0, { aL: L_([0.38, -0.55, 0.74], [-0.42, 0.42, 0.8]), aR: L_([-0.38, -0.55, 0.74], [0.42, 0.42, 0.8]) }],
+    [0.21, { aL: L_([0.45, -0.52, 0.72], [0.05, 0.4, 0.92]), aR: L_([-0.45, -0.52, 0.72], [-0.05, 0.4, 0.92]) }],
+    [0.42, { aL: L_([0.38, -0.55, 0.74], [-0.42, 0.42, 0.8]), aR: L_([-0.38, -0.55, 0.74], [0.42, 0.42, 0.8]) }]], lean: 0.02 },
+};
+function celebrationFor(ctx) {
+  const c = ctx.celeb;
+  if (!c) return null;
+  const seed = ((ctx.idx || 0) * 7 + Math.floor(c.at || 0)) % 4;
+  if (c.scorer) {
+    if (c.kind === 'dunk') return ['flex', 'roar', 'flex', 'chest'][seed];
+    if (c.kind === 'three') return ['three', 'three', 'point', 'chest'][seed];
+    return ['point', 'chest', 'flex', 'point'][seed];
+  }
+  return seed < 2 ? 'clap' : null;   // half the teammates clap, the rest get back
 }
 
 // Which pose each arm/leg should take. Returns { aL, aR, lL, lR } with [upperDir, lowerDir] or null.
@@ -1075,31 +1206,50 @@ function choosePose(p, state, ctx) {
       default: break;
     }
   } else if (ctx.passT > 0 && ctx.passLocal) {
-    // Push the ball toward the target: chest pass, low bounce pass or a high lob
+    // The ball leaves as the pass starts: the arms snap out toward the target (thumbs down), hold the follow-through,
+    // then drop. Chest and bounce passes come from the chest, a lob from over the head; across the body it is one arm.
+    const t = 0.32 - ctx.passT, st = ctx.passStyle;
     const [px, pz] = ctx.passLocal;
-    const y = ctx.passStyle === 'bounce' ? -0.5 : ctx.passStyle === 'lob' ? 0.65 : -0.05;
-    const side = Math.abs(px) > 0.75; // passing across the body: one arm
-    const u = [px * 0.8 + 0.18, y - 0.1, pz * 0.8], f = [px, y, pz];
-    if (side) { if (px > 0) out.aL = [u, f]; else out.aR = [[px * 0.8 - 0.18, y - 0.1, pz * 0.8], f]; }
-    else { out.aL = [u, f]; out.aR = [[px * 0.8 - 0.18, y - 0.1, pz * 0.8], f]; }
+    const y = st === 'bounce' ? -0.55 : st === 'lob' ? 0.62 : -0.06;
+    const tg = _nv([px, y, pz]);
+    const reach = (sd) => L_(_nv([tg[0] * 0.85 + sd * 0.24, tg[1] - 0.1, tg[2] * 0.85]), _nv([tg[0] + sd * 0.05, tg[1] + 0.04, tg[2]]));
+    const setA = (sd) => (st === 'lob' ? L_([sd * 0.25, 0.86, 0.44], [-sd * 0.1, 0.92, -0.38]) : L_([sd * 0.42, -0.42, 0.8], [-sd * 0.5, 0.2, 0.84]));
+    const relax = (sd) => L_([sd * 0.3, -0.86, 0.4], [sd * 0.16, -0.42, 0.89]);
+    const one = Math.abs(px) > 0.75 ? Math.sign(px) : 0;
+    const arm = (sd) => (one && sd !== one ? [[0, balance], [0.32, relax(sd)]] : [[0, setA(sd)], [0.07, reach(sd)], [0.17, reach(sd)], [0.32, relax(sd)]]);
+    const keys = (sd) => arm(sd).map(([tt, a]) => [tt, sd > 0 ? { aL: a } : { aR: a }]);
+    out.aL = sampleKeys(keys(1), t).aL; out.aR = sampleKeys(keys(-1), t).aR; out.rateA = 45;
+    // step into it when standing (with the leg on the side he passes to; straight ahead, the left)
+    if ((ctx.speed || 0) < 2.2 && !ctx.airborne) {
+      const s = one || 1;
+      const lead = L_([s * 0.1, -0.9, 0.42], [s * 0.02, -0.99, 0.12]), trail = L_([-s * 0.06, -0.97, -0.24], [-s * 0.02, -0.94, -0.33]);
+      const neutral = (sd) => L_([sd * 0.08, -0.99, 0.06], [sd * 0.02, -1, -0.02]);
+      const st2 = sampleKeys([[0, { lL: neutral(1), lR: neutral(-1) }], [0.09, s > 0 ? { lL: lead, lR: trail } : { lL: trail, lR: lead }], [0.32, { lL: neutral(1), lR: neutral(-1) }]], t);
+      out.lL = st2.lL; out.lR = st2.lR; out.rateL = 40;
+    }
+  } else if (ctx.catching && !ctx.hasBall) {
+    // A pass on its way: both hands up as a target, reaching for the ball
+    const wx = ctx.catching.x - p.pos.x, wz = ctx.catching.z - p.pos.z, wy = ctx.catching.y - (p.y + p.data.height * 0.72);
+    const c = Math.cos(p.facing), sn = Math.sin(p.facing);
+    const d = _nv([wx * c - wz * sn, Math.max(-0.5, Math.min(0.8, wy / Math.max(0.6, Math.hypot(wx, wz)))), wx * sn + wz * c]);
+    const hand = (sd) => L_(_nv([d[0] * 0.8 + sd * 0.3, d[1] - 0.15, Math.max(0.3, d[2]) * 0.8]), _nv([d[0] - sd * 0.12, d[1] + 0.1, Math.max(0.35, d[2])]));
+    out.aL = hand(1); out.aR = hand(-1); out.rateA = 14;
+  } else if (ctx.hasBall && (ctx.chinT || 0) > 0 && !ctx.airborne) {
+    // A rebound: the ball tucked under the chin, elbows out, a wide base
+    out.aL = L_([0.84, -0.08, 0.54], [-0.62, 0.45, 0.64]); out.aR = L_([-0.84, -0.08, 0.54], [0.62, 0.45, 0.64]); out.rateA = 22;
+  } else if (ctx.hasBall && (ctx.catchT || 0) > 0 && !ctx.airborne) {
+    // Just caught it: the ball comes into the chest before he does anything with it
+    out.aL = L_([0.42, -0.6, 0.68], [-0.5, 0.32, 0.8]); out.aR = L_([-0.42, -0.6, 0.68], [0.5, 0.32, 0.8]); out.rateA = 26;
   } else if (state === 'shoot' || state === 'ft') {
     if (!ctx.released) both([0.2, 0.5, 0.82], [-0.14, 0.97, 0.12]);          // ball set above the forehead
     else { out.aR = [[-0.14, 0.86, 0.5], [-0.04, 0.72, 0.7]]; out.aL = [[0.3, 0.35, 0.75], [0.1, 0.85, 0.35]]; } // follow-through
     if (style === 'fadeaway') out.lR = [[-0.05, -0.7, 0.72], [0, -0.9, -0.42]]; // lead knee up as he leans away
     else if (p.shotSig && p.shotSig.kick && (ctx.released || ctx.airborne)) out.lR = [[-0.05, -0.6, 0.8], [0, -0.88, 0.47]];   // his leg kicks out on the release
   } else if (state === 'layup') {
-    if (style === 'floater') {
-      out.aR = [[-0.05, 0.98, 0.2], [0, 0.9, 0.42]];                           // one-hand push shot
-      out.aL = [[0.3, -0.5, 0.3], [0.1, 0.1, 0.8]];
-    } else if (style === 'reverse') {
-      out.aL = [[0.15, 0.9, -0.3], [0.05, 0.85, -0.5]];                        // finish on the far side, arm reaching back
-      out.aR = [[-0.4, -0.3, 0.4], [-0.1, 0.3, 0.7]];
-      out.lL = [[0.05, -0.5, 0.86], [0, -0.95, -0.3]];
-    } else {
-      out.aR = [[-0.1, 0.96, 0.3], [0, 0.95, 0.32]];
-      out.aL = [[0.35, -0.2, 0.6], [0.1, 0.3, 0.75]];
-      out.lR = [[-0.05, -0.45, 0.9], [0, -0.95, -0.3]];                        // knee drive
-    }
+    // Keyframed finishes (gather, knee drive, extension, wrist flick, arms out to land), with the outside hand
+    let k = sampleKeys(FIN_KEYS[style] || FIN_KEYS.layup, ctx.actionT || 0);
+    if (p.finishHand === 'left') k = mirrorPose(k);
+    out.aL = k.aL; out.aR = k.aR; out.lL = k.lL; out.lR = k.lR; out.rate = 40;
   } else if (state === 'dunk') {
     // Keyframed dunks, timed to the game's dunk (the ball is released at 0.38 s, he lands at about 0.55 s): gather, lift, cock, slam, hang, land
     const t = ctx.actionT || 0;
@@ -1139,6 +1289,11 @@ function choosePose(p, state, ctx) {
   } else if (ctx.pumpT > 0) {
     // Pump fake: the ball goes up as if to shoot, then comes back down
     both([0.2, 0.5, 0.82], [-0.14, 0.97, 0.12]);
+  } else if (!ctx.hasBall && !ctx.airborne && celebrationFor(ctx)) {
+    const C_ = CEL[celebrationFor(ctx)];
+    const k = sampleKeys(C_.keys, ((ctx.celeb.t || 0) + (ctx.idx || 0) * 0.13) % C_.len);
+    out.aL = k.aL; out.aR = k.aR; out.rateA = 12;
+    if (state === 'celebrate' || state === 'idle') { const w = 0.14; out.lL = L_([w, -0.98, 0.08], [0.04, -1, -0.02]); out.lR = L_([-w, -0.98, 0.08], [-0.04, -1, -0.02]); }
   } else if (state === 'celebrate' && ctx.andOneT > 0) {
     const f = Math.sin((ctx.t || 0) * 9) * 0.08;
     both([0.85, 0.15 + f, 0.1], [0.25, 0.9, -0.2]);                           // the and-one flex
@@ -1150,7 +1305,7 @@ function choosePose(p, state, ctx) {
   } else if (ctx.hasBall) {
     const s = ctx.ballSide >= 0 ? 1 : -1;
     const arm = [[s * 0.3, -0.75, ctx.move === 'behind' ? -0.1 : 0.35], 'ball']; // dribbling hand follows the ball
-    let off = [[-s * 0.5, -0.55, 0.4], [-s * 0.15, 0.05, 0.95]];               // off arm shields
+    let off = [[-s * 0.55, -0.52, 0.45], [-s * 0.42, 0.36, 0.83]];              // off arm shields, bent at the elbow
     if (ctx.move === 'spin') off = [[-s * 0.3, -0.7, 0.3], [-s * 0.3, 0.3, 0.5]]; // tucked in while spinning
     if (ctx.move === 'hesi') off = [[-s * 0.6, -0.2, 0.5], [-s * 0.3, 0.6, 0.6]];  // "hold up" hand
     if (s > 0) { out.aL = arm; out.aR = off; } else { out.aR = arm; out.aL = off; }
@@ -1194,8 +1349,10 @@ function choosePose(p, state, ctx) {
       out.aL = [[0.3, -0.7, 0.2], [0.1, -0.1, 0.95]]; out.aR = [[-0.3, -0.7, 0.2], [-0.1, -0.1, 0.95]];   // forearms rest on the knees
     } else if (state === 'shoot' || state === 'ft') {
       // Load the legs before the jump, then extend and tuck slightly in the air
-      const dip = ctx.released ? 0 : Math.min(1, (ctx.actionT || 0) / 0.28);
-      if (ctx.released || ctx.airborne) both2(0.1, 0.3, 0.06); else both2(0.62 * dip, 1.0 * dip, 0.08);
+      const g = ctx.gather || 0;
+      if (g > 0.02) both2(0.58 * g, 1.08 * g, 0.08);                         // knees bend before he rises
+      else if (ctx.released || ctx.airborne) both2(0.14, 0.36, 0.06);
+      else { const dip = Math.min(1, (ctx.actionT || 0) / 0.28); both2(0.5 * dip, 0.9 * dip, 0.08); }   // a free throw: a dip, no jump
     } else if (ctx.postT > 0) {
       both2(0.42, 0.8, 0.2);                                                   // wide, low base while backing down
       out.aR = [[-0.8, -0.15, 0.1], [-0.6, 0.35, -0.2]]; out.aL = [[0.55, -0.55, 0.25], [0.2, 0.05, 0.9]];
@@ -1217,6 +1374,11 @@ function choosePose(p, state, ctx) {
       const k = ctx.landT / 0.2; both2(0.5 * k, 0.9 * k, 0.08);               // absorb the landing
     }
   }
+  if ((ctx.turning || 0) > 0.05 && !out.lL && !out.lR && !ctx.airborne) {
+    const T = ctx.turning, ph = ctx.phase || 0;
+    const step = (a, sd) => { const th = Math.sin(a) * 0.2 * T, kn = Math.max(0, Math.cos(a)) * 0.6 * T + 0.06; return L_([sd * 0.1, -Math.cos(th), Math.sin(th)], [sd * 0.03, -Math.cos(th - kn), Math.sin(th - kn)]); };
+    out.lL = step(ph, 1); out.lR = step(ph + Math.PI, -1); out.rateL = 60;
+  }
   // Walking and running: the model's clips are single poses, so the stride is built here.
   // Legs swing from the hips with the knee folding on the way forward; arms swing against the legs.
   if ((state === 'walk' || state === 'run') && !ctx.airborne) {
@@ -1228,11 +1390,11 @@ function choosePose(p, state, ctx) {
       return [[side * 0.06, -Math.cos(th), Math.sin(th)], [0, -Math.cos(th - kn), Math.sin(th - kn)]];
     };
     const ph = ctx.phase || 0;
-    if (!out.lL && !out.lR) { out.lL = leg(ph, 1); out.lR = leg(ph + Math.PI, -1); }
+    if (!out.lL && !out.lR) { out.lL = leg(ph, 1); out.lR = leg(ph + Math.PI, -1); out.rateL = 60; }
     if (!out.aL && !out.aR) {
       const AA = 0.3 + 0.5 * run + 0.45 * fast, el = 0.35 + 0.8 * run + 0.45 * fast;
       const arm = (a, side) => { const th = Math.sin(a) * AA; return [[side * 0.22, -Math.cos(th), Math.sin(th)], [side * 0.1, -Math.cos(th + el), Math.sin(th + el)]]; };
-      out.aL = arm(ph + Math.PI, 1); out.aR = arm(ph, -1);
+      out.aL = arm(ph + Math.PI, 1); out.aR = arm(ph, -1); out.rateA = 60;
     }
   }
   // Standing with nothing to do: arms hang relaxed. Without this the arms stay wherever the last pose (a follow-through, a pass) left them.
@@ -1240,9 +1402,18 @@ function choosePose(p, state, ctx) {
   return out;
 }
 
-function applyLimb(p, key, upper, lower, pose, dt, ctx) {
+const _blend = (a, b, k) => _nv([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
+function applyLimb(p, key, upper, lower, pose, dt, ctx, rate = 18) {
   const L = p.limb[key];
-  if (pose) L.pose = pose;
+  if (pose) {
+    // Ease from the pose it is in toward the new one (a fresh pose starts where it is wanted, while its weight fades in)
+    if (!L.cur || L.w < 0.05) L.cur = [pose[0].slice(), pose[1] === 'ball' ? 'ball' : pose[1].slice()];
+    else {
+      const k = 1 - Math.exp(-dt * rate);
+      L.cur = [_blend(L.cur[0], pose[0], k), pose[1] === 'ball' ? 'ball' : L.cur[1] === 'ball' ? pose[1].slice() : _blend(L.cur[1], pose[1], k)];
+    }
+    L.pose = L.cur;
+  }
   L.w += ((pose ? 1 : 0) - L.w) * Math.min(1, dt * 13);
   if (L.w < 0.02 || !L.pose || !upper || !lower) return;
   aim(upper, toWorld(L.pose[0], p.facing, _e), L.w);
@@ -1264,7 +1435,35 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   const h = player.customModel;
   // Whole-body flourishes: spin moves turn a full circle, reverse layups turn the back to the rim
   let yaw = player.facing + (ctx.spin || 0) * Math.PI * 2;
-  if (state === 'layup' && ctx.style === 'reverse') yaw += Math.PI * 0.7;
+  // A finish starts: he uses the hand away from the rim's middle (the outside hand); straight on, his right
+  if (state === 'layup' && player.lastAnim !== 'layup' && ctx.hoop) {
+    const wx = ctx.hoop.x - player.pos.x, wz = (ctx.hoop.z || 0) - player.pos.z, c = Math.cos(player.facing), sn = Math.sin(player.facing);
+    const lx = wx * c - wz * sn;
+    player.finishHand = lx < -0.35 ? 'left' : 'right';
+  }
+  player.lastAnim = state;
+  if (state === 'layup' && ctx.style === 'reverse') yaw += Math.PI * 0.7 * Math.min(1, (ctx.actionT || 0) / 0.2);   // turns his back to the rim
+  // Turning on the spot: he steps round instead of spinning on his heels
+  {
+    const prev = player.prevYaw ?? player.facing;
+    const dy = Math.atan2(Math.sin(player.facing - prev), Math.cos(player.facing - prev));
+    player.prevYaw = player.facing;
+    const rate = dt > 0 ? Math.abs(dy) / dt : 0;
+    player.turnS = (player.turnS || 0) + (rate - (player.turnS || 0)) * Math.min(1, dt * 10);
+    const still = (state === 'idle' || state === 'dribble') && speed < 0.6 && !ctx.airborne;
+    ctx.turning = still ? Math.min(1, Math.max(0, (player.turnS - 1.4) / 3)) : 0;
+  }
+  // The jump before a shot, a layup or a dunk: the knees load on the floor for a moment, then he rises. Only what you see
+  // is delayed (the jump in the game is unchanged), and it lands at the same moment.
+  let visY = 0;
+  ctx.gather = 0; ctx.grounded = false;
+  if ((state === 'shoot' || state === 'layup' || state === 'dunk') && player.jumpT >= 0) {
+    const D = state === 'shoot' ? 0.11 : 0.07, t = player.jumpT, dur = player.jumpDur || 0.8;
+    const yv = t < D ? 0 : Math.sin(Math.min(1, (t - D) / Math.max(0.1, dur - D)) * Math.PI) * (player.jumpPeak || 0.6);
+    visY = yv - (player.y || 0);
+    ctx.gather = t < D ? Math.sin((t / D) * Math.PI * 0.5) : Math.max(0, 1 - (t - D) / 0.09);
+    ctx.grounded = t < D;
+  }
   if (ctx.postT > 0) yaw += Math.PI * 0.82 * Math.min(1, (1.4 - ctx.postT) / 0.22, ctx.postT / 0.2);   // back to the basket
   h.rotation.y = yaw;
   const roll = state === 'layup' && ctx.style === 'euro' ? 0.22 : ctx.move === 'crossover' || ctx.move === 'behind' ? (ctx.ballSide || 1) * 0.12 : (state === 'idle' && speed < 0.5 ? Math.sin((player.life || 0) * 0.9) * 0.014 : 0);
@@ -1274,6 +1473,7 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   const runW = player.ov && player.ov.run ? player.ov.run.w : 0;   // the captured run has its own lean
   const lean = (Math.min(0.16, speed * 0.022) + (state === 'run' || state === 'dribble' ? sprintK * 0.2 : 0)) * (1 - 0.75 * runW) + (state === 'dunk' ? dunkLean(ctx.style, ctx.actionT || 0) : 0)
     + (state === 'steal' ? 0.3 : 0) + (state === 'dive' ? (ctx.actionT < 0.3 ? 0.6 + ctx.actionT * 2.5 : 1.3) : 0)
+    + (state === 'layup' ? finishLean(ctx.style, ctx.actionT || 0) : 0) + (ctx.celeb && celebrationFor(ctx) ? CEL[celebrationFor(ctx)].lean : 0) + (ctx.passT > 0 ? 0.16 * Math.sin(Math.min(1, (0.32 - ctx.passT) / 0.32) * Math.PI) : 0)
     + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (state === 'shoot' && player.shotSig ? player.shotSig.lean : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
   h.rotation.x += (lean - h.rotation.x) * Math.min(1, dt * (state === 'dunk' ? 18 : 8));   // a dunk's lean snaps
   // Life in the body: a bounce on every stride, a shoulder sway, and slow breathing when standing still
@@ -1324,18 +1524,20 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   for (const bone of [b.uaL, b.uaR, b.ulL, b.ulR]) if (bone) refreshDown(h.children[0] || h, bone);
   const sliding = ctx.defending && speed > 0.6 && !ctx.airborne && !ctx.hasBall && speed < 4.6;
   if (state === 'walk' || state === 'run' || sliding) player.walkPhase = ((player.walkPhase || 0) + dt * (sliding ? 5 + speed * 1.6 : Math.min(15, 6 + speed * 1.0))) % (Math.PI * 2);
+  else if (ctx.turning > 0.05) player.walkPhase = ((player.walkPhase || 0) + dt * (6 + player.turnS * 1.1)) % (Math.PI * 2);
   const pose = choosePose(player, state, { ...ctx, speed, phase: player.walkPhase || 0, landT: player.landT || 0, t: player.life });
   const realFacing = player.facing;
   player.facing = yaw; // limbs follow the turned body
-  applyLimb(player, 'aL', b.uaL, b.laL, ovArms ? null : pose.aL, dt, ctx);   // a playing overlay owns the arms
-  applyLimb(player, 'aR', b.uaR, b.laR, ovArms ? null : pose.aR, dt, ctx);
-  applyLimb(player, 'lL', b.ulL, b.llL, ovr.jumpLegs ? JUMP_LEGS.lL : ovr.legs ? null : pose.lL, dt, ctx);
-  applyLimb(player, 'lR', b.ulR, b.llR, ovr.jumpLegs ? JUMP_LEGS.lR : ovr.legs ? null : pose.lR, dt, ctx);
+  const rA = pose.rateA || pose.rate || 16, rL = pose.rateL || pose.rate || 22;
+  applyLimb(player, 'aL', b.uaL, b.laL, ovArms ? null : pose.aL, dt, ctx, rA);   // a playing overlay owns the arms
+  applyLimb(player, 'aR', b.uaR, b.laR, ovArms ? null : pose.aR, dt, ctx, rA);
+  applyLimb(player, 'lL', b.ulL, b.llL, ovr.jumpLegs ? JUMP_LEGS.lL : ovr.legs ? null : pose.lL, dt, ctx, rL);
+  applyLimb(player, 'lR', b.ulR, b.llR, ovr.jumpLegs ? JUMP_LEGS.lR : ovr.legs ? null : pose.lR, dt, ctx, rL);
   player.facing = realFacing;
   // Keep the feet on the floor: when the legs bend, lower the whole body by how far the ankles were lifted
-  const fixTarget = ctx.airborne || state === 'dunk' || state === 'layup' || state === 'dive' ? 0 : groundFix(player);
-  player.fixY = (player.fixY || 0) + (fixTarget - (player.fixY || 0)) * Math.min(1, dt * 16);
-  h.position.y = (player.bobY || 0) - player.fixY;
+  const fixTarget = ctx.grounded ? groundFix(player) : ctx.airborne || state === 'dunk' || state === 'layup' || state === 'dive' ? 0 : groundFix(player);
+  player.fixY = (player.fixY || 0) + (fixTarget - (player.fixY || 0)) * Math.min(1, dt * (ctx.grounded ? 30 : 16));
+  h.position.y = (player.bobY || 0) - player.fixY + visY;
   if (player.shoes && player.shoes.length) orientShoes(player, true);
   if (player.knuckles) recordBallHold(player, ctx, state);
 }

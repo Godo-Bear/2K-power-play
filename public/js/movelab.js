@@ -576,6 +576,10 @@ export class MoveLab {
       spin: (p.spinT || 0) > 0 ? (1 - p.spinT / 0.45) * (p.spinDir || 1) : 0,
       pumpT: p.pumpT || 0, postT: p.postT || 0,
       passT: p.passT || 0, passStyle: p.passStyle, passLocal: p.passLocal, actionT: p.actionT, stealStyle: p.stealStyle,
+      // the same as a real game: the captured dribble and jump shot, eyes on the rim or the ball
+      overlays: true, dribblePhase: hasBall ? (p.labPhase || 0) : null, meterIdeal: 0.62 * 0.88,
+      hoop: RIM_POINT, holderPos: this.ball.holder && this.ball.holder !== p ? this.ball.holder.pos : null, idx: p.index, dead: false, energy: 1,
+      catching: this.ball.mode === 'fly' && this.ball.target === p && this.ball.t > this.ball.dur - 0.42 ? this.ball.pos : null,
     });
   }
 
@@ -599,12 +603,20 @@ export class MoveLab {
     if (b.mode === 'dribble' && b.holder) {
       const p = b.holder, side = (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1);
       b.t += dt;
-      const u = (b.t / 0.5) % 1, k = Math.pow(Math.abs(Math.cos(Math.PI * u)), 0.9);
-      const hand = p.data.height * 0.48, sp = Math.hypot(p.vel.x, p.vel.z);
-      const lx = side * 0.32, lz = 0.36 + sp * 0.05, c = Math.cos(p.facing), s = Math.sin(p.facing);
-      b.pos.set(p.pos.x + lx * c + lz * s, R + (hand - R) * k, p.pos.z - lx * s + lz * c);
+      const sp = Math.hypot(p.vel.x, p.vel.z);
+      p.labPhase = (p.labPhase || 0) + dt * (6.5 + sp * 0.9);          // the game's dribble rhythm
+      const k = Math.abs(Math.cos(p.labPhase));
+      const H = p.ballHold;
+      if (H && H.kind === 'dribble') b.pos.set(p.pos.x + H.x, R + (H.y - R * 1.25 - R) * k + p.y, p.pos.z + H.z);
+      else {
+        const hand = p.data.height * 0.48;
+        const lx = side * 0.32, lz = 0.36 + sp * 0.05, c = Math.cos(p.facing), s = Math.sin(p.facing);
+        b.pos.set(p.pos.x + lx * c + lz * s, R + (hand - R) * k, p.pos.z - lx * s + lz * c);
+      }
     } else if (b.mode === 'hands' && b.holder) {
-      this.handOf(b.holder, b.hands, b.pos);
+      const H = b.holder.ballHold;
+      if (H && H.kind !== 'dribble') b.pos.set(b.holder.pos.x + H.x, b.holder.y + H.y, b.holder.pos.z + H.z);
+      else this.handOf(b.holder, b.hands, b.pos);
     } else if (b.mode === 'fly') {
       b.t += dt;
       const u = Math.min(1, b.t / b.dur);
@@ -629,7 +641,7 @@ export class MoveLab {
   flyBall(from, to, dur, arc, then, bounce = false, onHalf = null) {
     const b = this.ball;
     b.mode = 'fly'; b.holder = null; b.t = 0; b.dur = dur; b.arc = arc; b.bounce = bounce; b.then = then || null; b.onHalf = onHalf;
-    b.from = from.clone(); b.to = to.clone(); b.pos.copy(from);
+    b.from = from.clone(); b.to = to.clone(); b.pos.copy(from); b.target = null;
   }
   swish(hard) {
     const b = this.ball;
@@ -723,6 +735,7 @@ export class MoveLab {
         this.slowT = 0.7;
       } else this.dribble(to);
     }, style === 'bounce', style === 'lob' ? () => { if (!to.airborne && to.state === 'idle') to.jump(0.8, 1.05); } : null);
+    this.ball.target = to;                                        // the receiver reaches for it
   }
   attemptSteal(p, target, style) {
     p.state = 'steal'; p.actionT = 0; p.stealStyle = style; p.stealTarget = target; p.stealResolved = false;

@@ -540,8 +540,10 @@ export class Game {
   setHolder(p, { silent = false, steal = false } = {}) {
     const b = this.ball;
     const prevTeam = this.possession;
-    const wasReboundable = b.reboundable;
+    const wasReboundable = b.reboundable, wasPass = b.state === 'pass';
     b.state = 'held'; b.holder = p; b.shot = null; b.pass = null;
+    if (!silent && wasReboundable) p.chinT = 0.42;
+    else if (!silent && wasPass) p.catchT = 0.16;
     b.lastTouch = p.team;
     b.reboundable = false;
     p.holdT = 0; p.decT = 0.3; p.fbPassed = false;
@@ -899,6 +901,11 @@ export class Game {
     b.holder = null;
     b.lastTouch = p.team;
     const checked = new Set(style === 'lob' ? this.other(p.team).players : []);
+    {
+      const ux = (target.pos.x - p.pos.x) / (d || 1), uz = (target.pos.z - p.pos.z) / (d || 1);
+      const hY = style === 'lob' ? 0.98 : style === 'bounce' ? 0.55 : 0.66;
+      b.pos.set(p.pos.x + ux * 0.42, p.y + p.data.height * hY, p.pos.z + uz * 0.42);
+    }
     b.pass = { from: p, to: target, t: 0, dur: (style === 'lob' ? Math.max(0.55, d / 10) : Math.max(0.25, d / (style === 'bounce' ? 13 : 15))) / (1 + p.perk.passSpeed), start: b.pos.clone(), arc: style === 'lob' ? 1.5 : 0.2 + d * 0.03, checked, style, bounced: false };
     p.state = 'idle';
     p.faceTarget = null;
@@ -1553,6 +1560,7 @@ export class Game {
     this.hud.scored(team, shot.pts, p);
     this.trackRun(team, shot.pts);
     this.celebrateTeam = team;
+    this.lastScore = { player: p, kind: shot.kind === 'dunk' ? 'dunk' : (shot.three ?? shot.pts === 3) ? 'three' : 'two', at: this.time };
     this.emit('score', { team, pts: shot.pts, player: p, kind: shot.kind, buzzer: shot.buzzer, shot, assist: passer && passer !== p && passer.team === team && this.time - this.ball.lastPassTime < 4 ? passer : null });
     this.ball.pos.set(team.dir * C.HOOP_X, C.RIM_H - 0.15, 0);
     this.ball.vel.set(0, -2, 0);
@@ -1704,6 +1712,8 @@ export class Game {
     for (const p of (this.replayActors || this.allPlayers)) {
       const hasBall = this.ball.holder === p;
       if (p.bumpT > 0) p.bumpT = Math.max(0, p.bumpT - dt);
+      if (p.chinT > 0) p.chinT = Math.max(0, p.chinT - dt);
+      if (p.catchT > 0) p.catchT = Math.max(0, p.catchT - dt);
       if (p.andOneT > 0) p.andOneT = Math.max(0, p.andOneT - dt);
       p.animate(dt, {
         hasBall,
@@ -1731,6 +1741,10 @@ export class Game {
         overlays: !this.guest && !this.replay && !this.replayActors, dribblePhase: hasBall ? this.ball.dribblePhase : null, meterIdeal: METER_TIME * METER_TARGET,
         // body language: where to look, who has the ball, a dead ball, how tired he is
         hoop: this.hoopOf(p.team), holderPos: this.ball.holder && this.ball.holder !== p ? this.ball.holder.pos : null,
+        catching: this.ball.state === 'pass' && this.ball.pass && this.ball.pass.to === p && (1 - this.ball.pass.t) * this.ball.pass.dur < 0.42 ? this.ball.pos : null,
+        chinT: p.chinT || 0, catchT: p.catchT || 0,
+        celeb: this.state === 'dead' && this.celebrateTeam === p.team && this.lastScore && this.time - this.lastScore.at < 3.2
+          ? { scorer: this.lastScore.player === p, kind: this.lastScore.kind, t: this.time - this.lastScore.at, at: this.lastScore.at } : null,
         holderMate: !!(this.ball.holder && this.ball.holder !== p && this.ball.holder.team === p.team), dead: this.state !== 'live', energy: p.energy, idx: p.index,
       });
     }
@@ -2111,6 +2125,10 @@ export class Game {
       const H = p.ballHold;
       if (H && H.kind === 'shot' && (p.state === 'shoot' || p.state === 'ft')) {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // in the shooter's hands (motion-captured shot)
+      } else if (H && H.kind === 'finish' && p.state === 'layup') {
+        b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // in the finishing hand
+      } else if (H && (H.kind === 'hands' || (H.kind === 'shot' && (p.pumpT || 0) > 0)) && p.state === 'idle') {
+        b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // chinned, caught into the chest, or up in a pump fake
       } else if (p.state === 'shoot' || p.state === 'layup' || p.state === 'ft') {
         const u = Math.min(1, p.actionT / 0.3);
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
