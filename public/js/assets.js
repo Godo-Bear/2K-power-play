@@ -595,7 +595,8 @@ function orientShoes(player, fresh = false) {
     if (s.calf) {
       if (fresh) { _vs.a.setFromMatrixPosition(s.foot.matrixWorld); _vs.b.setFromMatrixPosition(s.calf.matrixWorld); } else { s.foot.getWorldPosition(_vs.a); s.calf.getWorldPosition(_vs.b); }
       _vs.a.sub(_vs.b).applyQuaternion(_qs.i);          // calf to ankle, in the body's own frame
-      pitch = Math.max(-0.9, Math.min(0.7, Math.atan2(_vs.a.z, -_vs.a.y) * 0.55));
+      const ff = player.footFollow || 0;   // 1: the foot keeps square to the shin (sitting on the floor)
+      pitch = Math.max(-0.9, Math.min(0.7 + 0.8 * ff, Math.atan2(_vs.a.z, -_vs.a.y) * (0.55 + 0.45 * ff)));
     }
     _qs.pitch.setFromAxisAngle(_AX, -pitch);
     _qs.d.copy(_qs.h).multiply(_qs.pitch).multiply(_qs.yaw);          // desired world rotation
@@ -814,6 +815,62 @@ function recordBallHold(player, ctx, state) {
   else { const k = dk === 'dribbleLeft' ? _ov2 : _ov; player.ballHold = { kind: 'dribble', x: k.x - r.x, y: k.y - r.y, z: k.z - r.z }; }
 }
 
+// ---------- The ball in a dribble move ----------
+// A crossover pushes the ball low across the front in a V, a behind-the-back goes round the hip and bounces behind the heels,
+// a spin carries it in the hand through the turn. u runs 0 → 1 over the move (moveT counts down from 0.5 s); the ball changes
+// hands where the path crosses the middle, so the arms swap at the same moment.
+const MOVE_SWAP = { crossover: 0.3, behind: 0.34, spin: 0.55 };
+const MOVE_END = { crossover: 0.58, behind: 0.64, spin: 0.9 };
+export function ballSideOf(p) {
+  const s = p.crossSide || 1, mt = p.moveT || 0, at = MOVE_SWAP[p.moveName];
+  return mt > 0 && at ? (1 - mt / 0.5 < at ? -s : s) : s;
+}
+const sm01 = (x) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
+const bez = (a, c, b, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b;
+// Where the ball is during a move, in the player's own space ([x left, y up from his feet, z forward]), or null when no move
+// is carrying it. `bounce` is true on the frame it hits the floor.
+export function moveBall(p, ballPos, R) {
+  const name = p.moveName, at = MOVE_SWAP[name], mt = p.moveT || 0;
+  if (!(mt > 0) || !at) { p.mvU = -1; return null; }
+  const u = 1 - mt / 0.5, h = p.data.height || 2, hand = h * 0.47, sn = p.crossSide || 1, so = -sn;
+  if (p.mvU == null || p.mvU < 0 || u < p.mvU - 0.01) {
+    // A new move: it starts from wherever the ball is right now
+    const c = Math.cos(p.facing), s = Math.sin(p.facing), wx = ballPos.x - p.pos.x, wz = ballPos.z - p.pos.z;
+    p.mvFrom = [wx * c - wz * s, ballPos.y - p.y, wx * s + wz * c]; p.mvBounced = false;
+  }
+  p.mvU = u;
+  if (u >= MOVE_END[name]) return null;
+  const F = p.mvFrom;
+  let x, y, z, bounce = false;
+  if (name === 'spin') {
+    // Palmed at the hip through the turn, swapping hands in front of him halfway round, turning with his body
+    const e = sm01(u / 0.16), k = sm01((u - 0.3) / 0.4);
+    const bx = (so + (sn - so) * k) * 0.36, bz = 0.26 - 0.12 * Math.sin(k * Math.PI);
+    const lx = F[0] + (bx - F[0]) * e, lz = F[2] + (bz - F[2]) * e;
+    y = F[1] + (hand * 0.92 - F[1]) * e;
+    const a = (p.spinDir || 1) * Math.PI * 2 * Math.min(1, u / 0.9), ca = Math.cos(a), sa = Math.sin(a);
+    x = lx * ca + lz * sa; z = -lx * sa + lz * ca;
+  } else {
+    const behind = name === 'behind';
+    const B = behind ? [sn * 0.04, R, -0.3] : [0, R, 0.44];                   // where it hits the floor
+    const T = behind ? [sn * 0.3, hand, 0.28] : [sn * 0.3, hand, 0.32];       // back up into the other hand
+    const end = MOVE_END[name];
+    if (u < at) {
+      // Pushed down hard (speeding up as it drops); behind the back it goes round the hip, not through him
+      const t = u / at;
+      if (behind) { x = bez(F[0], so * 0.5, B[0], t); z = bez(F[2], -0.25, B[2], t); } else { x = F[0] + (B[0] - F[0]) * sm01(t); z = F[2] + (B[2] - F[2]) * sm01(t); }
+      y = F[1] + (B[1] - F[1]) * t * t;
+    } else {
+      // Off the floor and up into the new hand (slowing as it rises)
+      const t = (u - at) / (end - at);
+      if (behind) { x = bez(B[0], sn * 0.5, T[0], t); z = bez(B[2], -0.25, T[2], t); } else { x = B[0] + (T[0] - B[0]) * sm01(t); z = B[2] + (T[2] - B[2]) * sm01(t); }
+      y = B[1] + (T[1] - B[1]) * (1 - (1 - t) * (1 - t));
+      if (!p.mvBounced) { p.mvBounced = true; bounce = true; }
+    }
+  }
+  return { x, y, z, bounce };
+}
+
 // ---------- Procedural poses layered on top of the model's clips ----------
 // Directions are in player space: +x = the player's left, +y = up, +z = forward.
 const _pq = new THREE.Quaternion(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _e = new THREE.Vector3();
@@ -985,6 +1042,19 @@ export function finishLean(style, t) { return sampleCurve(FIN_LEAN[style] || FIN
 const mx = (k) => (k ? [[-k[0][0], k[0][1], k[0][2]], k[1] === 'ball' ? 'ball' : [-k[1][0], k[1][1], k[1][2]]] : k);
 function mirrorPose(k) { return { aL: mx(k.aR), aR: mx(k.aL), lL: mx(k.lR), lR: mx(k.lL) }; }
 
+// ---------- Off balance: broken ankles (a fall to the floor and back up) and smaller stumbles ----------
+const FALL = [
+  [0.0, { aL: L_([0.75, 0.35, 0.55], [0.4, 0.75, 0.5]), aR: L_([-0.75, 0.35, 0.55], [-0.4, 0.75, 0.5]), lL: L_([0.3, -0.75, 0.6], [0.1, -0.95, -0.3]), lR: L_([-0.3, -0.75, 0.6], [-0.1, -0.95, -0.3]) }],
+  [0.16, { aL: L_([0.55, -0.55, -0.62], [0.25, -0.9, -0.35]), aR: L_([-0.55, -0.55, -0.62], [-0.25, -0.9, -0.35]), lL: L_([0.2, -0.04, 0.98], [0.05, -0.2, 0.98]), lR: L_([-0.14, 0.25, 0.96], [-0.04, -0.42, 0.9]) }],
+  [0.44, { aL: L_([0.5, -0.65, -0.57], [0.2, -0.95, -0.25]), aR: L_([-0.5, -0.65, -0.57], [-0.2, -0.95, -0.25]), lL: L_([0.2, 0.02, 0.98], [0.05, -0.24, 0.97]), lR: L_([-0.14, 0.45, 0.88], [-0.04, -0.7, 0.71]) }],
+  [0.54, { aL: L_([0.45, -0.75, -0.4], [0.25, -0.95, 0.1]), aR: L_([-0.45, -0.75, -0.4], [-0.25, -0.95, 0.1]), lL: L_([0.2, 0.62, 0.76], [0.05, -0.92, 0.38]), lR: L_([-0.2, 0.62, 0.76], [-0.05, -0.92, 0.38]) }],
+  [0.66, { aL: L_([0.45, -0.85, 0.27], [0.25, -0.9, 0.35]), aR: L_([-0.45, -0.85, 0.27], [-0.25, -0.9, 0.35]), lL: L_([0.15, -0.35, 0.92], [0.03, -0.95, -0.3]), lR: L_([-0.15, -0.35, 0.92], [-0.03, -0.95, -0.3]) }],
+  [0.8, { aL: L_([0.3, -0.9, 0.3], [0.15, -0.7, 0.7]), aR: L_([-0.3, -0.9, 0.3], [-0.15, -0.7, 0.7]), lL: L_([0.1, -0.9, 0.42], [0.02, -0.97, -0.24]), lR: L_([-0.1, -0.9, 0.42], [-0.02, -0.97, -0.24]) }],
+];
+// (how low the hips go comes from the legs: the body is lowered until the feet are on the floor)
+const FALL_LEAN = [[0, -0.2], [0.16, -0.5], [0.44, -0.42], [0.54, 0.1], [0.66, 0.4], [0.8, 0.12], [1, 0]];
+const LURCH = { aL: L_([0.75, -0.3, 0.35], [0.5, 0.05, 0.75]), aR: L_([-0.6, -0.5, 0.45], [-0.3, -0.1, 0.9]) };   // arms out low, catching his balance
+
 // ---------- Celebrations: who does what after a basket ----------
 // Each is a short loop of keyframes (seconds). The scorer picks one by the kind of basket; teammates clap or point at him.
 const CEL = {
@@ -1071,6 +1141,7 @@ function resetBody(player) {
 }
 // How far he bends at the hips (radians) for what he is doing
 function bendFor(state, speed, ctx) {
+  if (ctx.stumble && ctx.stumble.big) return 0;
   if (['shoot', 'ft', 'dunk', 'layup', 'dive', 'sit', 'celebrate'].includes(state) || ctx.airborne || ctx.refSignal) return 0;
   const sprint = Math.min(1, Math.max(0, (speed - 5) / 3.5));
   if (ctx.restPose === 'knees') return 0.72;
@@ -1205,6 +1276,16 @@ function choosePose(p, state, ctx) {
       }
       default: break;
     }
+  } else if (ctx.stumble && ctx.stumble.big && !ctx.airborne) {
+    const k = sampleKeys(FALL, ctx.stumble.u);
+    out.aL = k.aL; out.aR = k.aR; out.lL = k.lL; out.lR = k.lR; out.rate = 30;
+  } else if (ctx.stumble && !ctx.airborne && !ctx.hasBall) {
+    // Rocked back: the arms go out and a foot steps back to catch him, then he recovers
+    out.aL = LURCH.aL; out.aR = LURCH.aR; out.rateA = 24;
+    const g = Math.sin(Math.min(1, ctx.stumble.u * 1.4) * Math.PI);
+    const f = 0.35 * g, b = -0.4 * g;   // front thigh forward, back thigh behind him
+    out.lL = L_([0.22, -Math.cos(f), Math.sin(f)], [0.08, -Math.cos(f - 0.7 * g), Math.sin(f - 0.7 * g)]);
+    out.lR = L_([-0.2, -Math.cos(b), Math.sin(b)], [-0.06, -Math.cos(b - 0.35 * g), Math.sin(b - 0.35 * g)]); out.rateL = 30;
   } else if (ctx.passT > 0 && ctx.passLocal) {
     // The ball leaves as the pass starts: the arms snap out toward the target (thumbs down), hold the follow-through,
     // then drop. Chest and bounce passes come from the chest, a lob from over the head; across the body it is one arm.
@@ -1318,8 +1399,8 @@ function choosePose(p, state, ctx) {
     const hs = lx >= 0 ? 1 : -1;                                               // the ball's side
     const wig = Math.sin((ctx.t || 0) * 5.5 + (ctx.idx || 0) * 1.7) * 0.1;      // active hands
     const onBall = ctx.holderPos && Math.hypot(ctx.holderPos.x - p.pos.x, ctx.holderPos.z - p.pos.z) < 2.8;
-    const low = [[hs * 0.45, -0.6 + wig, 0.66], [hs * 0.22, -0.42 + wig, 0.88]];          // digging at the ball
-    const high = [[-hs * 0.48, -0.12 - wig, 0.86], [-hs * 0.2, 0.42, 0.88 + wig]];        // the other hand up at about head height, in the passing / shooting lane
+    const low = [[hs * 0.5, -0.58 + wig, 0.64], [hs * 0.18, -0.32 + wig, 0.93]];          // digging at the ball
+    const high = [[-hs * 0.78, 0.08 - wig, 0.62], [-hs * 0.12, 0.96, 0.25 + wig]];        // the other hand straight up, out wide in the passing / shooting lane
     let ballArm = low, other = high;
     if (!onBall) {
       // off the ball: the near arm reaches into the passing lane toward the ball, the other stays loose and ready
@@ -1406,6 +1487,9 @@ const _blend = (a, b, k) => _nv([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) 
 function applyLimb(p, key, upper, lower, pose, dt, ctx, rate = 18) {
   const L = p.limb[key];
   if (pose) {
+    // Taking the limb back from a captured clip: start exactly where the clip left it and ease from there to the new pose
+    // (without this the clip fades into the model's bind pose for a few frames, which looked like a hitch)
+    if (L.held) { L.held = false; if (L.seen) { L.cur = L.seen; L.w = 1; } }
     // Ease from the pose it is in toward the new one (a fresh pose starts where it is wanted, while its weight fades in)
     if (!L.cur || L.w < 0.05) L.cur = [pose[0].slice(), pose[1] === 'ball' ? 'ball' : pose[1].slice()];
     else {
@@ -1415,15 +1499,33 @@ function applyLimb(p, key, upper, lower, pose, dt, ctx, rate = 18) {
     L.pose = L.cur;
   }
   L.w += ((pose ? 1 : 0) - L.w) * Math.min(1, dt * 13);
-  if (L.w < 0.02 || !L.pose || !upper || !lower) return;
-  aim(upper, toWorld(L.pose[0], p.facing, _e), L.w);
-  if (L.pose[1] === 'ball' && ctx.ballPos) {
-    // Point the forearm at the ball (never lower than the knees, so the arm doesn't hyper-extend)
-    refreshDown(upper, lower);
-    _e.setFromMatrixPosition(lower.matrixWorld);
-    _e.set(ctx.ballPos.x - _e.x, Math.max(ctx.ballPos.y, p.data.height * 0.34 + p.y) - _e.y, ctx.ballPos.z - _e.z).normalize();
-    aim(lower, _e, L.w);
-  } else if (L.pose[1] !== 'ball') aim(lower, toWorld(L.pose[1], p.facing, _e), L.w);
+  if (L.w >= 0.02 && L.pose && upper && lower) {
+    aim(upper, toWorld(L.pose[0], p.facing, _e), L.w);
+    if (L.pose[1] === 'ball' && ctx.ballPos) {
+      // Point the forearm at the ball (never lower than the knees, so the arm doesn't hyper-extend)
+      refreshDown(upper, lower);
+      _e.setFromMatrixPosition(lower.matrixWorld);
+      _e.set(ctx.ballPos.x - _e.x, Math.max(ctx.ballPos.y, p.data.height * 0.34 + p.y) - _e.y, ctx.ballPos.z - _e.z).normalize();
+      aim(lower, _e, L.w);
+    } else if (L.pose[1] !== 'ball') aim(lower, toWorld(L.pose[1], p.facing, _e), L.w);
+  }
+  // A captured clip has the limb: remember where it actually is, for a seamless hand-back
+  if (!pose && upper && lower) {
+    const u = limbDir(upper, p.facing), l = u && limbDir(lower, p.facing);
+    if (u && l) { L.seen = [u, l]; L.held = true; }
+  }
+}
+// The direction a bone points (toward its child joint), in the player's own space (the inverse of toWorld)
+const _ldP = new THREE.Vector3(), _ldC = new THREE.Vector3();
+function limbDir(bone, facing) {
+  const child = bone.userData.child;
+  if (!child) return null;
+  refreshDown(bone, child);
+  _ldP.setFromMatrixPosition(bone.matrixWorld); _ldC.setFromMatrixPosition(child.matrixWorld).sub(_ldP);
+  if (_ldC.lengthSq() < 1e-10) return null;
+  _ldC.normalize();
+  const c = Math.cos(facing), s = Math.sin(facing);
+  return [_ldC.x * c - _ldC.z * s, _ldC.y, _ldC.x * s + _ldC.z * c];
 }
 
 const LOOPING = new Set(['idle', 'walk', 'run', 'celebrate']);
@@ -1453,6 +1555,13 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
     const still = (state === 'idle' || state === 'dribble') && speed < 0.6 && !ctx.airborne;
     ctx.turning = still ? Math.min(1, Math.max(0, (player.turnS - 1.4) / 3)) : 0;
   }
+  // Off balance: a new stumble starts when its timer jumps up; broken ankles (a long one) are a fall to the floor
+  {
+    const sT = ctx.stumbleT || 0;
+    if (sT > (player.stumPrev || 0) + 0.02) player.stumTot = sT;
+    player.stumPrev = sT;
+    ctx.stumble = sT > 0 && player.stumTot ? { u: Math.max(0, Math.min(1, 1 - sT / player.stumTot)), big: !!ctx.fallen && player.stumTot >= 0.9 } : null;
+  }
   // The jump before a shot, a layup or a dunk: the knees load on the floor for a moment, then he rises. Only what you see
   // is delayed (the jump in the game is unchanged), and it lands at the same moment.
   let visY = 0;
@@ -1468,11 +1577,20 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   h.rotation.y = yaw;
   const roll = state === 'layup' && ctx.style === 'euro' ? 0.22 : ctx.move === 'crossover' || ctx.move === 'behind' ? (ctx.ballSide || 1) * 0.12 : (state === 'idle' && speed < 0.5 ? Math.sin((player.life || 0) * 0.9) * 0.014 : 0);
   h.rotation.z += (roll - h.rotation.z) * Math.min(1, dt * 10);
+  // Weight: braking hard rocks him back onto his heels, pushing off tips him forward (from his change of speed along his facing)
+  {
+    const vf = player.vel ? player.vel.x * Math.sin(player.facing) + player.vel.z * Math.cos(player.facing) : 0;
+    const aF = dt > 0 ? (vf - (player.prevVf ?? vf)) / dt : 0;
+    player.prevVf = vf;
+    player.accF = (player.accF || 0) + (aF - (player.accF || 0)) * Math.min(1, dt * 7);
+  }
+  const weight = !ctx.airborne && !ctx.stumble && (state === 'idle' || state === 'walk' || state === 'run' || state === 'dribble') ? Math.max(-0.2, Math.min(0.09, (player.accF || 0) * 0.005)) : 0;
   // Lean into sprints, sit into a defensive stance
   const sprintK = Math.min(1, Math.max(0, (speed - 5) / 3.5));
   const runW = player.ov && player.ov.run ? player.ov.run.w : 0;   // the captured run has its own lean
   const lean = (Math.min(0.16, speed * 0.022) + (state === 'run' || state === 'dribble' ? sprintK * 0.2 : 0)) * (1 - 0.75 * runW) + (state === 'dunk' ? dunkLean(ctx.style, ctx.actionT || 0) : 0)
-    + (state === 'steal' ? 0.3 : 0) + (state === 'dive' ? (ctx.actionT < 0.3 ? 0.6 + ctx.actionT * 2.5 : 1.3) : 0)
+    + weight + (state === 'steal' ? 0.3 : 0) + (state === 'dive' ? (ctx.actionT < 0.3 ? 0.6 + ctx.actionT * 2.5 : 1.3) : 0)
+    + (ctx.stumble ? (ctx.stumble.big ? sampleCurve(FALL_LEAN, ctx.stumble.u) : -0.22 * Math.sin(ctx.stumble.u * Math.PI)) : 0)
     + (state === 'layup' ? finishLean(ctx.style, ctx.actionT || 0) : 0) + (ctx.celeb && celebrationFor(ctx) ? CEL[celebrationFor(ctx)].lean : 0) + (ctx.passT > 0 ? 0.16 * Math.sin(Math.min(1, (0.32 - ctx.passT) / 0.32) * Math.PI) : 0)
     + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (state === 'shoot' && player.shotSig ? player.shotSig.lean : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
   h.rotation.x += (lean - h.rotation.x) * Math.min(1, dt * (state === 'dunk' ? 18 : 8));   // a dunk's lean snaps
@@ -1535,21 +1653,35 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   applyLimb(player, 'lR', b.ulR, b.llR, ovr.jumpLegs ? JUMP_LEGS.lR : ovr.legs ? null : pose.lR, dt, ctx, rL);
   player.facing = realFacing;
   // Keep the feet on the floor: when the legs bend, lower the whole body by how far the ankles were lifted
-  const fixTarget = ctx.grounded ? groundFix(player) : ctx.airborne || state === 'dunk' || state === 'layup' || state === 'dive' ? 0 : groundFix(player);
-  player.fixY = (player.fixY || 0) + (fixTarget - (player.fixY || 0)) * Math.min(1, dt * (ctx.grounded ? 30 : 16));
+  const falling = ctx.stumble && ctx.stumble.big;
+  // On the floor: the toes come up with the shins (heels on the floor, not the soles flat through it)
+  player.footFollow = (player.footFollow || 0) + ((falling && ctx.stumble.u > 0.08 && ctx.stumble.u < 0.5 ? 1 : 0) - (player.footFollow || 0)) * Math.min(1, dt * 12);
+  const fixTarget = falling ? floorFix(player, h, visY) : ctx.grounded ? groundFix(player) : ctx.airborne || state === 'dunk' || state === 'layup' || state === 'dive' ? 0 : groundFix(player);
+  player.fixY = (player.fixY || 0) + (fixTarget - (player.fixY || 0)) * Math.min(1, dt * (falling ? 90 : ctx.grounded ? 30 : 16));
   h.position.y = (player.bobY || 0) - player.fixY + visY;
   if (player.shoes && player.shoes.length) orientShoes(player, true);
   if (player.knuckles) recordBallHold(player, ctx, state);
 }
 
 const _gv = { a: new THREE.Vector3(), b: new THREE.Vector3() };
-function groundFix(player) {
+// On the floor after a fall the whole body is tipped back, so this works in the world: how far to lower the body for the
+// lowest ankle to rest where it does when he stands
+function floorFix(player, h, visY) {
+  const b = player.bones;
+  if (!b || !b.ftL || !b.ftR || player.ankleH == null) return player.fixY || 0;
+  refreshDown(b.ulL || b.ftL, b.ftL); refreshDown(b.ulR || b.ftR, b.ftR);
+  _gv.a.setFromMatrixPosition(b.ftL.matrixWorld); _gv.b.setFromMatrixPosition(b.ftR.matrixWorld);
+  const above = Math.min(_gv.a.y, _gv.b.y) - player.root.position.y;            // the lowest ankle, over his floor (body where it was)
+  const want = h.position.y + player.ankleH - above;                            // where the body goes for it to be down
+  return THREE.MathUtils.clamp((player.bobY || 0) + visY - want, -0.1, 1.2);
+}
+function groundFix(player, most = 0.62) {
   const b = player.bones, h = player.customModel;
   if (!b || !b.ftL || !b.ftR || player.ankleH == null) return 0;
   refreshDown(b.ulL || b.ftL, b.ftL); refreshDown(b.ulR || b.ftR, b.ftR);   // the legs were just aimed: refresh down to the ankles
   _gv.a.setFromMatrixPosition(b.ftL.matrixWorld); _gv.b.setFromMatrixPosition(b.ftR.matrixWorld);
   h.worldToLocal(_gv.a); h.worldToLocal(_gv.b);
-  return THREE.MathUtils.clamp(Math.min(_gv.a.y, _gv.b.y) - player.ankleH, 0, 0.62);
+  return THREE.MathUtils.clamp(Math.min(_gv.a.y, _gv.b.y) - player.ankleH, 0, most);
 }
 
 export function makeCustomBall(radius) {

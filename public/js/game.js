@@ -5,7 +5,7 @@ import { getTactics, tacticsNorm } from './tactics.js';
 import { DIFFICULTY } from './data.js';
 import { input } from './input.js';
 import { sfx } from './audio.js';
-import { custom, applyCustomPlayer, updateCustomPlayer, makeCustomBall, castShadows } from './assets.js';
+import { custom, applyCustomPlayer, updateCustomPlayer, makeCustomBall, castShadows, ballSideOf, moveBall } from './assets.js';
 import { Referees, buildBenches, seatPos } from './referee.js';
 import { Director } from './highlights.js';
 import { simCareerLine } from './season.js';
@@ -1475,7 +1475,7 @@ export class Game {
     }
     if (def && d < 1.9 && !def.airborne) {
       if (Math.random() < ankle) {
-        def.stumbleT = 1.0;
+        def.stumbleT = 1.0; def.fallen = true;
         this.emit('ankles', { player: p, victim: def });
         if (p.team.isUser) this.hud.feedback('ANKLES BROKEN!', '#35f0ff');
         sfx.cheer(0.6);
@@ -1526,6 +1526,7 @@ export class Game {
     this.shotClockFrozen = false;
     this.fc = false; this.bcT = 0;
     this.setHolder(p, { silent: true });
+    p.catchT = 0.42;               // he brings the inbound into his chest before he goes
     this.ball.reboundable = false;
     this.state = 'live';
     this.pendingInbound = null;
@@ -1712,6 +1713,7 @@ export class Game {
     for (const p of (this.replayActors || this.allPlayers)) {
       const hasBall = this.ball.holder === p;
       if (p.bumpT > 0) p.bumpT = Math.max(0, p.bumpT - dt);
+      if (p.fallen && !(p.stumbleT > 0)) p.fallen = false;
       if (p.chinT > 0) p.chinT = Math.max(0, p.chinT - dt);
       if (p.catchT > 0) p.catchT = Math.max(0, p.catchT - dt);
       if (p.andOneT > 0) p.andOneT = Math.max(0, p.andOneT - dt);
@@ -1732,9 +1734,10 @@ export class Game {
       updateCustomPlayer(p, dt, animState, sp, {
         hasBall, released: p.released, airborne: p.airborne,
         defending: p.team !== this.possession && this.state === 'live',
-        ballPos: this.ball.pos, ballSide: (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1),
+        ballPos: this.ball.pos, ballSide: ballSideOf(p),
         style: p.shotStyle, move: (p.moveT || 0) > 0 ? p.moveName : null,
         spin: (p.spinT || 0) > 0 ? (1 - p.spinT / 0.45) * (p.spinDir || 1) : 0,
+        stumbleT: p.stumbleT || 0, fallen: !!p.fallen,
         pumpT: p.pumpT || 0, postT: p.postT || 0, boxT: p.boxT || 0, bumpT: p.bumpT || 0, bumpX: p.bumpX || 0, bumpZ: p.bumpZ || 0, bumpAmt: p.bumpAmt || 0, andOneT: p.andOneT || 0,
         passT: p.passT || 0, passStyle: p.passStyle, passLocal: p.passLocal, actionT: p.actionT, stealStyle: p.stealStyle,
         // motion-captured jump shot and dribble (not during replays or on an online guest, where the ball is not simulated here)
@@ -2139,16 +2142,25 @@ export class Game {
       } else {
         const sp = Math.hypot(p.vel.x, p.vel.z);
         b.dribblePhase += dt * (6.5 + sp * 0.9);
+        // A dribble move carries the ball on its own path (across, round the back, through a spin)
+        const mb = moveBall(p, b.pos, BALL_R);
+        if (mb) {
+          const c = Math.cos(p.facing), s = Math.sin(p.facing);
+          b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c);
+          if (mb.bounce) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
+          p.mvCarry = true; b.lastCos = 1;
+          return;
+        }
+        if (p.mvCarry) { p.mvCarry = false; b.dribblePhase = Math.round(b.dribblePhase / Math.PI) * Math.PI; }   // back into the rhythm from the top of a bounce
         const c = Math.cos(b.dribblePhase);
         if (Math.sign(c) !== Math.sign(b.lastCos) && c < b.lastCos) { /* top */ }
         const bounce = Math.abs(c);
         if (bounce < 0.12 && b.lastCos >= 0.12) sfx.dribble(p.team.isUser ? 0.8 : 0.4);
         b.lastCos = bounce;
-        const side = (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1);
-        const behind = p.moveName === 'behind' && (p.moveT || 0) > 0.2;
-        const off = tmp.set(0.3 * side, 0, behind ? -0.22 : 0.32).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.facing);
+        const side = ballSideOf(p);
+        const off = tmp.set(0.3 * side, 0, 0.32).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.facing);
         let handY = p.data.height * 0.47;
-        if (H && H.kind === 'dribble' && !behind) { off.set(H.x, 0, H.z); handY = H.y - BALL_R * 1.25; }   // under the dribbling hand
+        if (H && H.kind === 'dribble') { off.set(H.x, 0, H.z); handY = H.y - BALL_R * 1.25; }   // under the dribbling hand
         b.pos.set(p.pos.x + off.x, BALL_R + (handY - BALL_R) * bounce + p.y, p.pos.z + off.z);
       }
       return;

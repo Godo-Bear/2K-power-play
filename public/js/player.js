@@ -252,7 +252,7 @@ export class Player {
     if (this.sprinting && this.stamina > 0.05) { max *= 1.32; this.stamina = Math.max(0, this.stamina - dt * 0.16); }
     else this.stamina = Math.min(1, this.stamina + dt * 0.09);
     if (this.burstT > 0) max *= 1.35;
-    if (this.stumbleT > 0) max *= 0.2;
+    if (this.stumbleT > 0) max *= this.stumbleT > 0.4 && this.stumbleT <= 1.0 && this.fallen ? 0 : 0.2;   // on the floor after broken ankles: he can't move
     if (this.hesiT > 0) max *= 0.22; // hesitation: freeze, then explode
     if (this.state === 'shoot') max = 0.3;
     if (this.state === 'dunk' || this.state === 'layup') max = 4.2;

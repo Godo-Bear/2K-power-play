@@ -125,7 +125,7 @@ export function snapshot(g, withStats) {
     for (const p of t.players) {
       let f = 0;
       if (p.released) f |= 1; if (p.airborne) f |= 2; if (p.onFire) f |= 4; if (p.sprinting) f |= 8;
-      if (p.stumbleT > 0) f |= 16; if (p.fouledOut) f |= 32; if (p.burstT > 0.25) f |= 64; if ((p.crossSide || 1) < 0) f |= 128;
+      if (p.stumbleT > 0) f |= 16; if (p.fouledOut) f |= 32; if (p.burstT > 0.25) f |= 64; if ((p.crossSide || 1) < 0) f |= 128; if (p.fallen) f |= 256;
       const row = [p.rid, r2(p.pos.x), r2(p.pos.z), r2(p.y), r2(p.facing), r2(p.vel.x), r2(p.vel.z), p.state, r2(p.actionT), f, r2(p.energy), r2(p.stamina)];
       // Move details, only while something special is happening
       if (p.state !== 'idle' || (p.moveT || 0) > 0 || (p.passT || 0) > 0) {
@@ -182,7 +182,9 @@ export function applySnapshot(g, s, mySlot = 1) {
     p.net = { x: a[1], z: a[2], vx: a[5], vz: a[6], facing: a[4], t: now };
     p.y = a[3]; p.vel.set(a[5], 0, a[6]); p.state = a[7]; p.actionT = a[8];
     p.released = !!(f & 1); p.jumpT = f & 2 ? 0.01 : -1; p.onFire = !!(f & 4); p.sprinting = !!(f & 8);
-    p.stumbleT = f & 16 ? 0.5 : 0; p.fouledOut = !!(f & 32); p.burstT = f & 64 ? 0.4 : 0; p.crossSide = f & 128 ? -1 : 1;
+    // a stumble or a fall plays out here from the moment it starts (the guest's own clock runs it down)
+    if (f & 16) { if (!p.netStum) { p.fallen = !!(f & 256); p.stumbleT = p.fallen ? 1.0 : 0.5; } } else { p.stumbleT = 0; p.fallen = false; }
+    p.netStum = !!(f & 16); p.fouledOut = !!(f & 32); p.burstT = f & 64 ? 0.4 : 0; p.crossSide = f & 128 ? -1 : 1;
     p.energy = a[10]; p.stamina = a[11];
     if (a.length > 12) {
       p.shotStyle = a[12] || p.shotStyle; p.moveName = a[13] || p.moveName; p.moveT = a[14]; p.spinT = a[15]; p.spinDir = a[16];
@@ -236,6 +238,7 @@ export function guestFrame(g, dt) {
     let df = n.facing - p.facing;
     df = Math.atan2(Math.sin(df), Math.cos(df));
     p.facing += df * Math.min(1, dt * 14);
+    if (p.stumbleT > 0) p.stumbleT = Math.max(0, p.stumbleT - dt);
   }
   const b = g.ball, n = b.net;
   if (n) {

@@ -3,7 +3,7 @@
 // It runs on the same player poses and the same timings the game uses (assets.js, player.js), so what you see here is what you get in a game.
 import * as THREE from 'three';
 import { Player } from './player.js';
-import { applyCustomPlayer, updateCustomPlayer, makeCustomBall } from './assets.js';
+import { applyCustomPlayer, updateCustomPlayer, makeCustomBall, ballSideOf, moveBall } from './assets.js';
 import { C } from './arena.js';
 
 const R = 0.12;                                    // ball radius
@@ -226,7 +226,8 @@ const SCRIPTS = {
       S.dribbleMove(p, name);
       p.desired.set(name === 'hesi' ? 0.7 : 0.55, 0, 1.0 * side);
       yield S.wait(0.35);
-      q.stumbleT = 1.0;
+      // first time he bites, the second time his ankles go and he ends up on the floor
+      if (i) { q.stumbleT = 1.0; q.fallen = true; } else { q.stumbleT = 0.6; q.fallen = false; }
       yield S.wait(0.7);
       p.desired.set(0.1, 0, 0);
       yield S.wait(0.6);
@@ -571,10 +572,10 @@ export class MoveLab {
     else anim = hasBall ? 'dribble' : 'idle';
     updateCustomPlayer(p, dt, anim, sp, {
       hasBall, released: p.released, airborne: p.airborne, defending: !!p.defending,
-      ballPos: this.ball.pos, ballSide: (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1),
+      ballPos: this.ball.pos, ballSide: ballSideOf(p),
       style: p.shotStyle, move: (p.moveT || 0) > 0 ? p.moveName : null,
       spin: (p.spinT || 0) > 0 ? (1 - p.spinT / 0.45) * (p.spinDir || 1) : 0,
-      pumpT: p.pumpT || 0, postT: p.postT || 0,
+      pumpT: p.pumpT || 0, postT: p.postT || 0, stumbleT: p.stumbleT || 0, fallen: !!p.fallen,
       passT: p.passT || 0, passStyle: p.passStyle, passLocal: p.passLocal, actionT: p.actionT, stealStyle: p.stealStyle,
       // the same as a real game: the captured dribble and jump shot, eyes on the rim or the ball
       overlays: true, dribblePhase: hasBall ? (p.labPhase || 0) : null, meterIdeal: 0.62 * 0.88,
@@ -601,13 +602,19 @@ export class MoveLab {
     const b = this.ball, m = this.ballMesh;
     m.visible = b.mode !== 'hidden';
     if (b.mode === 'dribble' && b.holder) {
-      const p = b.holder, side = (p.crossSide || 1) * (p.burstT > 0.25 ? -1 : 1);
+      const p = b.holder, side = ballSideOf(p);
       b.t += dt;
       const sp = Math.hypot(p.vel.x, p.vel.z);
       p.labPhase = (p.labPhase || 0) + dt * (6.5 + sp * 0.9);          // the game's dribble rhythm
+      const mb = moveBall(p, b.pos, R);
+      if (!mb && p.mvCarry) { p.mvCarry = false; p.labPhase = Math.round(p.labPhase / Math.PI) * Math.PI; }
       const k = Math.abs(Math.cos(p.labPhase));
       const H = p.ballHold;
-      if (H && H.kind === 'dribble') b.pos.set(p.pos.x + H.x, R + (H.y - R * 1.25 - R) * k + p.y, p.pos.z + H.z);
+      if (mb) {
+        // the same move path as the game
+        const c = Math.cos(p.facing), s = Math.sin(p.facing);
+        b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c); p.mvCarry = true;
+      } else if (H && H.kind === 'dribble') b.pos.set(p.pos.x + H.x, R + (H.y - R * 1.25 - R) * k + p.y, p.pos.z + H.z);
       else {
         const hand = p.data.height * 0.48;
         const lx = side * 0.32, lz = 0.36 + sp * 0.05, c = Math.cos(p.facing), s = Math.sin(p.facing);
@@ -659,7 +666,7 @@ export class MoveLab {
     p.pos.set(x, 0, z); p.vel.set(0, 0, 0); p.desired.set(0, 0, 0);
     p.facing = p.targetFacing = face; p.faceTarget = null;
     p.y = 0; p.jumpT = -1; p.state = 'idle'; p.actionT = 0; p.released = false; p.shotStyle = null; p.releaseAt = 0;
-    p.moveT = p.spinT = p.hesiT = p.burstT = p.pumpT = p.postT = p.passT = p.stumbleT = p.rhythmT = p.stealImmuneT = 0;
+    p.moveT = p.spinT = p.hesiT = p.burstT = p.pumpT = p.postT = p.passT = p.stumbleT = p.rhythmT = p.stealImmuneT = 0; p.fallen = false;
     p.moveName = ''; p.passStyle = null; p.passLocal = null; p.stealStyle = null; p.euroDir = null; p.stealTarget = null; p.crossSide = 1;
     p.sprinting = false; p.defending = false; p.stamina = 1; p.energy = 1;
     p.root.visible = true;
