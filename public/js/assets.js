@@ -709,7 +709,9 @@ function updateOverlays(player, dt, state, speed, ctx) {
       const cyc = o.dur / RUN.strides;
       const ph = (((player.walkPhase || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       applyOverlay(o, (ph / (Math.PI * 2)) * cyc, o.w, false);
-      if (o.w > 0.5) { res.arms = true; res.legs = true; }
+      // a ball just caught or rebounded on the run is held in both hands (the pose takes the arms), the legs keep running
+      const holding = ctx.hasBall && ((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0);
+      if (o.w > 0.5) { res.arms = !holding; res.legs = true; }
     }
   }
   // Jumping without the ball in a shot (blocks, rebounds, contests, jump balls): the captured jump's arms and upper body,
@@ -732,6 +734,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
   const shooting = (state === 'shoot' || state === 'ft') && !!O.jumpshot && !(ctx.pumpT > 0);
   const pumping = !!O.jumpshot && ctx.pumpT > 0 && ctx.hasBall && !shooting;
   const dribbling = !shooting && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0) && !ctx.stumble
+    && !(ctx.chinT > 0) && !(ctx.catchT > 0)   // a rebound or a catch is held in both hands first
     && (state === 'dribble' || state === 'idle' || state === 'walk' || state === 'run');
   const dk = (ctx.ballSide || 1) > 0 ? 'dribbleLeft' : 'dribbleRight';   // +x is the player's left
   for (const name of ORDER) {
@@ -1053,6 +1056,8 @@ const FALL = [
 ];
 // (how low the hips go comes from the legs: the body is lowered until the feet are on the floor)
 const FALL_LEAN = [[0, -0.2], [0.16, -0.5], [0.44, -0.42], [0.54, 0.1], [0.66, 0.4], [0.8, 0.12], [1, 0]];
+// A rebound chinned: elbows out wide, the forearms level, the ball pulled in under the chin against the chest (not over the face)
+const CHIN = { aL: L_([0.89, -0.45, 0.03], [-0.75, 0.15, 0.62]), aR: L_([-0.89, -0.45, 0.03], [0.75, 0.15, 0.62]) };
 const LURCH = { aL: L_([0.75, -0.3, 0.35], [0.5, 0.05, 0.75]), aR: L_([-0.6, -0.5, 0.45], [-0.3, -0.1, 0.9]) };   // arms out low, catching his balance
 
 // ---------- Celebrations: who does what after a basket ----------
@@ -1284,7 +1289,7 @@ function choosePose(p, state, ctx) {
     // With the ball he looks after it first: held tight in the chest if he has just caught it or picked it up, otherwise
     // he keeps it alive with the dribbling hand while only the other arm flies out for balance
     if (ctx.hasBall && ((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0)) {
-      out.aL = L_([0.84, -0.08, 0.54], [-0.62, 0.45, 0.64]); out.aR = L_([-0.84, -0.08, 0.54], [0.62, 0.45, 0.64]);
+      out.aL = CHIN.aL; out.aR = CHIN.aR;
     } else if (ctx.hasBall) {
       const s = ctx.ballSide >= 0 ? 1 : -1;
       const drib = [[s * 0.3, -0.75, 0.35], 'ball'];
@@ -1326,10 +1331,10 @@ function choosePose(p, state, ctx) {
     out.aL = hand(1); out.aR = hand(-1); out.rateA = 14;
   } else if (ctx.hasBall && (ctx.chinT || 0) > 0 && !ctx.airborne) {
     // A rebound: the ball tucked under the chin, elbows out, a wide base
-    out.aL = L_([0.84, -0.08, 0.54], [-0.62, 0.45, 0.64]); out.aR = L_([-0.84, -0.08, 0.54], [0.62, 0.45, 0.64]); out.rateA = 22;
+    out.aL = CHIN.aL; out.aR = CHIN.aR; out.rateA = 22;
   } else if (ctx.hasBall && (ctx.catchT || 0) > 0 && !ctx.airborne) {
     // Just caught it: the ball comes into the chest before he does anything with it
-    out.aL = L_([0.42, -0.6, 0.68], [-0.5, 0.32, 0.8]); out.aR = L_([-0.42, -0.6, 0.68], [0.5, 0.32, 0.8]); out.rateA = 26;
+    out.aL = L_([0.42, -0.82, 0.32], [-0.5, 0.25, 0.83]); out.aR = L_([-0.42, -0.82, 0.32], [0.5, 0.25, 0.83]); out.rateA = 26;
   } else if (state === 'shoot' || state === 'ft') {
     if (!ctx.released) both([0.2, 0.5, 0.82], [-0.14, 0.97, 0.12]);          // ball set above the forehead
     else { out.aR = [[-0.14, 0.86, 0.5], [-0.04, 0.72, 0.7]]; out.aL = [[0.3, 0.35, 0.75], [0.1, 0.85, 0.35]]; } // follow-through

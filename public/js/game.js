@@ -2132,6 +2132,9 @@ export class Game {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // in the finishing hand
       } else if (H && (H.kind === 'hands' || (H.kind === 'shot' && (p.pumpT || 0) > 0)) && p.state === 'idle') {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // chinned, caught into the chest, or up in a pump fake
+        // remember where the hands have it (in his own space), so the first dribble starts from there
+        const c = Math.cos(p.facing), s = Math.sin(p.facing);
+        p.holdFrom = { x: H.x * c - H.z * s, y: H.y, z: H.x * s + H.z * c, t: this.time, fresh: true };
       } else if (p.state === 'shoot' || p.state === 'layup' || p.state === 'ft') {
         const u = Math.min(1, p.actionT / 0.3);
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
@@ -2148,10 +2151,16 @@ export class Game {
           const c = Math.cos(p.facing), s = Math.sin(p.facing);
           b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c);
           if (mb.bounce) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
-          p.mvCarry = true; b.lastCos = 1;
+          p.mvCarry = true; b.lastCos = 1; p.holdFrom = null;
           return;
         }
         if (p.mvCarry) { p.mvCarry = false; b.dribblePhase = Math.round(b.dribblePhase / Math.PI) * Math.PI; }   // back into the rhythm from the top of a bounce
+        if (p.holdFrom && p.holdFrom.fresh) {
+          // the first frame out of the hold: the dribble starts from the top of a bounce, where his hands have it
+          p.holdFrom.fresh = false;
+          if (this.time - p.holdFrom.t < 0.1) { b.dribblePhase = Math.ceil(b.dribblePhase / Math.PI) * Math.PI; b.lastCos = 1; p.holdFrom.ph0 = b.dribblePhase; }
+          else p.holdFrom = null;
+        }
         const c = Math.cos(b.dribblePhase);
         if (Math.sign(c) !== Math.sign(b.lastCos) && c < b.lastCos) { /* top */ }
         const bounce = Math.abs(c);
@@ -2162,6 +2171,19 @@ export class Game {
         let handY = p.data.height * 0.47;
         if (H && H.kind === 'dribble') { off.set(H.x, 0, H.z); handY = H.y - BALL_R * 1.25; }   // under the dribbling hand
         b.pos.set(p.pos.x + off.x, BALL_R + (handY - BALL_R) * bounce + p.y, p.pos.z + off.z);
+        // Out of a two-hand hold (a rebound chinned, a catch, a pump fake): he pushes the ball from his chest down into the first
+        // dribble, landing on the first bounce whatever his speed
+        const hf = p.holdFrom;
+        if (hf && hf.ph0 != null) {
+          const k = (b.dribblePhase - hf.ph0) / (Math.PI / 2);   // 0 in his hands at the chest → 1 on the floor
+          if (k < 1) {
+            const e = k * k * (3 - 2 * k), c2 = Math.cos(p.facing), s2 = Math.sin(p.facing);
+            const top = hf.y + (handY - hf.y) * e;
+            b.pos.x += (p.pos.x + hf.x * c2 + hf.z * s2 - b.pos.x) * (1 - e);
+            b.pos.z += (p.pos.z - hf.x * s2 + hf.z * c2 - b.pos.z) * (1 - e);
+            b.pos.y = BALL_R + (top - BALL_R) * bounce + p.y;
+          } else p.holdFrom = null;
+        }
       }
       return;
     }
