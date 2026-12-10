@@ -731,7 +731,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
   if (!ctx.overlays) { for (const k of ['jumpshot', 'dribbleLeft', 'dribbleRight']) if (O[k]) O[k].w = 0; return res; }
   const shooting = (state === 'shoot' || state === 'ft') && !!O.jumpshot && !(ctx.pumpT > 0);
   const pumping = !!O.jumpshot && ctx.pumpT > 0 && ctx.hasBall && !shooting;
-  const dribbling = !shooting && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0)
+  const dribbling = !shooting && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0) && !ctx.stumble
     && (state === 'dribble' || state === 'idle' || state === 'walk' || state === 'run');
   const dk = (ctx.ballSide || 1) > 0 ? 'dribbleLeft' : 'dribbleRight';   // +x is the player's left
   for (const name of ORDER) {
@@ -1279,9 +1279,18 @@ function choosePose(p, state, ctx) {
   } else if (ctx.stumble && ctx.stumble.big && !ctx.airborne) {
     const k = sampleKeys(FALL, ctx.stumble.u);
     out.aL = k.aL; out.aR = k.aR; out.lL = k.lL; out.lR = k.lR; out.rate = 30;
-  } else if (ctx.stumble && !ctx.airborne && !ctx.hasBall) {
-    // Rocked back: the arms go out and a foot steps back to catch him, then he recovers
-    out.aL = LURCH.aL; out.aR = LURCH.aR; out.rateA = 24;
+  } else if (ctx.stumble && !ctx.airborne && (!ctx.hasBall || state === 'idle' || state === 'dribble' || state === 'walk' || state === 'run')) {
+    // Rocked back: the arms go out and a foot steps back to catch him, then he recovers.
+    // With the ball he looks after it first: held tight in the chest if he has just caught it or picked it up, otherwise
+    // he keeps it alive with the dribbling hand while only the other arm flies out for balance
+    if (ctx.hasBall && ((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0)) {
+      out.aL = L_([0.84, -0.08, 0.54], [-0.62, 0.45, 0.64]); out.aR = L_([-0.84, -0.08, 0.54], [0.62, 0.45, 0.64]);
+    } else if (ctx.hasBall) {
+      const s = ctx.ballSide >= 0 ? 1 : -1;
+      const drib = [[s * 0.3, -0.75, 0.35], 'ball'];
+      if (s > 0) { out.aL = drib; out.aR = mirX(LURCH.aL); } else { out.aR = drib; out.aL = LURCH.aL; }
+    } else { out.aL = LURCH.aL; out.aR = LURCH.aR; }
+    out.rateA = 24;
     const g = Math.sin(Math.min(1, ctx.stumble.u * 1.4) * Math.PI);
     const f = 0.35 * g, b = -0.4 * g;   // front thigh forward, back thigh behind him
     out.lL = L_([0.22, -Math.cos(f), Math.sin(f)], [0.08, -Math.cos(f - 0.7 * g), Math.sin(f - 0.7 * g)]);
