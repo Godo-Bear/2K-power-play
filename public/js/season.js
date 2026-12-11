@@ -157,7 +157,11 @@ function advancePlayoffs(s) {
 }
 
 // Record the user's game (hs/as = home/away score) and simulate the rest of the round
+// A franchise's team cash: it starts with this, and every game it plays brings in $1M (a win $2M)
+export const FRANCHISE_START_CASH = 20;
 export function recordGame(s, hs, as, boxScore = null) {
+  const mine = nextGame(s);
+  if (s.kind === 'franchise' && mine) s.cash = (s.cash ?? FRANCHISE_START_CASH) + ((mine.h === s.team ? hs > as : as > hs) ? 2 : 1);
   if (!regularSeasonDone(s)) {
     const round = s.schedule[s.round];
     for (const g of round) {
@@ -309,10 +313,11 @@ export function makeOffers(s, n = 4) {
   const all = TEAMS.flatMap((t, ti) => (ti === s.team ? [] : t.roster.filter((p) => !p.bench).map((p, i) => ({ ...p, from: ti, pid: `${ti}:${i}` }))));
   const mine = TEAMS[s.team].roster.slice(0, 5);
   const offers = [];
-  const posOrder = [...new Set([...mine.map((p) => p.pos).sort((a, b) => mine.find((x) => x.pos === a).ovr - mine.find((x) => x.pos === b).ovr), ...POS])];
+  const at = (pos) => (mine.find((x) => x.pos === pos) || { ovr: 0 }).ovr;   // a trade can leave a position without a natural starter
+  const posOrder = [...new Set([...mine.map((p) => p.pos).sort((a, b) => at(a) - at(b)), ...POS])];
   for (const pos of posOrder) {
     if (offers.length >= n) break;
-    const c = all.filter((p) => p.pos === pos && !taken.has(p.pid) && (!s.career || POS[s.career.pos] !== pos) && p.ovr >= mine.find((x) => x.pos === pos).ovr - 2).sort(() => Math.random() - 0.5)[0];
+    const c = all.filter((p) => p.pos === pos && !taken.has(p.pid) && (!s.career || POS[s.career.pos] !== pos) && p.ovr >= at(pos) - 2).sort(() => Math.random() - 0.5)[0];
     if (c) offers.push(c);
   }
   s.offers = offers;
@@ -327,6 +332,15 @@ export function signOffer(s, pid) {
   save(s);
   return true;
 }
+// The bench spot a demoted starter takes in a game's ten: the backup at his position, else the weakest bench player.
+// (A league roster has one backup per position in slots 5-9; after trades the bench is sorted by rating instead.)
+function benchSlot(roster, pos) {
+  let j = -1;
+  for (let k = 5; k < Math.min(10, roster.length); k++) {
+    if (j < 0 || (roster[k].pos === pos) > (roster[j].pos === pos) || ((roster[k].pos === pos) === (roster[j].pos === pos) && roster[k].ovr < roster[j].ovr)) j = k;
+  }
+  return j < 0 ? roster.length : j;
+}
 // Team data with the signings in place: the new man starts, the old starter backs him up
 export function withSignings(s, teamData) {
   if (!s.signings || !s.signings.length) return teamData;
@@ -334,7 +348,7 @@ export function withSignings(s, teamData) {
   for (const sg of s.signings) {
     const i = POS.indexOf(sg.pos);
     if (i < 0 || (roster[i] && roster[i].isMe)) continue;
-    roster[i + 5] = { ...roster[i], bench: true };
+    roster[benchSlot(roster, roster[i].pos)] = { ...roster[i], bench: true };
     roster[i] = { ...sg, bench: false, from: undefined, pid: undefined };
   }
   const ovr = Math.round(roster.slice(0, 5).reduce((a, p) => a + p.ovr, 0) / 5) - 4;
@@ -507,7 +521,7 @@ export function careerTeamData(s) {
   if (sp) { me.shoeUpper = sp.shoes[0]; me.shoeSole = sp.shoes[1]; }
   const roster = base.roster.slice();
   // The old starter moves to the bench in place of the previous backup
-  roster[c.pos + 5] = { ...roster[c.pos], bench: true };
+  roster[benchSlot(roster, roster[c.pos].pos)] = { ...roster[c.pos], bench: true };
   roster[c.pos] = me;
   return { ...base, roster };
 }
@@ -550,6 +564,8 @@ export function nextYear(s) {
   const n = newSeason({ kind: s.kind, team: s.team, diff: s.diff, q: s.q, career: c, year: (s.year || 1) + 1, slot: s.slot || 1 });
   n.chem = { pts: Math.round(chemistry(s) * 0.7) };     // a summer apart: most of the chemistry carries over
   n.signings = s.signings || [];
+  n.leagueRosters = s.leagueRosters || {};         // trades stand from year to year
+  n.history = s.history || [];
   makeOffers(n);
   return n;
 }

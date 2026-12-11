@@ -1556,6 +1556,9 @@ td.young { color: #3dff7a; } td.old { color: #ff8c1a; }
 .fr-trade h4 { margin: 0 0 6px; }
 .fr-tp { display: block; width: 100%; text-align: left; margin-bottom: 4px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: #fff; font-size: 13px; }
 .fr-tp small { color: var(--muted); } .fr-tp.on { border-color: var(--accent); background: rgba(53,240,255,0.14); }
+#frPropose:disabled { opacity: 0.45; cursor: default; }
+.fr-cash { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 13px; } .fr-cash input { flex: 1; min-width: 0; } .fr-cash b { min-width: 52px; text-align: right; }
+.fr-verdict { font-size: 13px; color: var(--muted); } .fr-verdict.up { color: #3ddc84; } .fr-verdict.down { color: #ffb000; }
 .fr-msg { font-size: 13px; color: #ffd60a; }
 .fr-draft { display: grid; gap: 4px; max-height: 300px; overflow-y: auto; }
 .fr-dev { margin-top: 10px; font-size: 12px; } .fr-dev summary { cursor: pointer; font-weight: 800; }

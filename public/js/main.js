@@ -560,35 +560,61 @@ const ageCls = (p) => (p.age <= 23 ? 'young' : p.age >= 32 ? 'old' : '');
 function rosterHTML(s) {
   const pay = Franchise.payroll(s), L = Franchise.lineup(s.roster);
   const row = (p) => { const i = s.roster.findIndex((q) => q.first === p.first && q.last === p.last && q.number === p.number); return `<tr><td>${p.pos}</td><td>${esc(p.first)} ${esc(p.last)}${p.rookie === s.year ? ' <em class="fr-tag">ROOKIE</em>' : ''}</td><td class="${ageCls(p)}">${p.age}</td><td><b>${p.ovr}</b></td><td>${p.pot || p.ovr}</td><td>${money(p.salary)}</td><td>${p.bench ? 'Bench' : '<b>Starter</b>'}</td><td><button class="fr-mini" data-rel="${i}" ${s.roster.length <= Franchise.ROSTER_MIN ? 'disabled' : ''}>Release</button></td></tr>`; };
-  return `<div class="fr-sum"><span>Payroll <b>${money(pay)}</b> of ${money(Franchise.CAP)}</span><span>Cap room <b class="${pay > Franchise.CAP - 5 ? 'warn' : ''}">${money(Franchise.CAP - pay)}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span><span>Team OVR <b>${Franchise.teamOvr(s.roster)}</b></span></div>
+  return `<div class="fr-sum"><span>Payroll <b>${money(pay)}</b> of ${money(Franchise.CAP)}</span><span>Cap room <b class="${pay > Franchise.CAP - 5 ? 'warn' : ''}">${money(Franchise.CAP - pay)}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span><span>Team OVR <b>${Franchise.teamOvr(s.roster)}</b></span><span>Team cash <b>${money(Franchise.cashOf(s))}</b></span></div>
     <p class="hint" style="text-align:left;margin:4px 0 8px">The best player at each position starts. Young players improve over the summer; players over 30 start to fade. POT is how good a young player can become.</p>
     <table class="lg"><tr><th>Pos</th><th>Player</th><th>Age</th><th>OVR</th><th>POT</th><th>Salary</th><th>Role</th><th></th></tr>${L.map(row).join('')}</table>
     ${(s.history || []).length ? `<h4 style="margin:12px 0 4px">Front office moves</h4><ul class="fr-hist">${s.history.slice().reverse().slice(0, 8).map((h) => `<li>Year ${h.year} · ${esc(h.text)}</li>`).join('')}</ul>` : ''}`;
 }
 function faHTML(s) {
-  return `<div class="fr-sum"><span>Cap room <b>${money(Franchise.CAP - Franchise.payroll(s))}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span></div>
+  return `<div class="fr-sum"><span>Cap room <b>${money(Franchise.CAP - Franchise.payroll(s))}</b></span><span>Team cash <b>${money(Franchise.cashOf(s))}</b></span><span>Roster <b>${s.roster.length}</b> / ${Franchise.ROSTER_MAX}</span></div>
     <table class="lg"><tr><th>Pos</th><th>Player</th><th>Age</th><th>OVR</th><th>POT</th><th>Asks</th><th></th></tr>${s.fa.map((p, i) => { const why = Franchise.canSign(s, p); return `<tr><td>${p.pos}</td><td>${esc(p.first)} ${esc(p.last)}</td><td class="${ageCls(p)}">${p.age}</td><td><b>${p.ovr}</b></td><td>${p.pot || p.ovr}</td><td>${money(p.salary)}</td><td><button class="fr-mini primary" data-sign="${i}" ${why ? `disabled title="${esc(why)}"` : ''}>Sign</button></td></tr>`; }).join('')}</table>`;
 }
-let frTrade = { team: null, mine: null, theirs: null, msg: '' };
+let frTrade = { team: null, mine: [], theirs: [], cash: 0, msg: '' };
+const frTradeReset = (team) => { frTrade = { team, mine: [], theirs: [], cash: 0, msg: '' }; };
+// Trades: pick any number of players on each side, and add money (team cash in a franchise, Rep Points in a career)
 function tradeHTML(s) {
   const teams = TEAMS.map((t, i) => i).filter((i) => i !== s.team);
-  if (frTrade.team == null) frTrade.team = teams[0];
-  const theirs = Franchise.leagueRoster(s, frTrade.team);
-  const pick = (list, side) => list.map((p, i) => `<button class="fr-tp${frTrade[side] === i ? ' on' : ''}" data-side="${side}" data-i="${i}"><b>${p.ovr}</b> ${p.pos} ${esc(p.first[0])}. ${esc(p.last)} <small>${p.age ?? '?'}y · ${money(p.salary ?? Franchise.salaryOf(p))}</small></button>`).join('');
-  return `<p class="hint" style="text-align:left;margin:0 0 8px">Swap one of your players for one of theirs. They say yes when they get at least as much value back (rating, plus youth and potential), and you must stay under the cap.</p>
+  if (frTrade.team == null || frTrade.team === s.team) frTradeReset(teams[0]);
+  const M = Franchise.tradeMoney(s), bal = Franchise.cashOf(s), car = s.kind !== 'franchise';
+  const mine = Franchise.myTradeRoster(s), theirs = Franchise.leagueRoster(s, frTrade.team);
+  // In a career the league grows each year: show ratings as they play (your own team grows half as fast)
+  const g = (idx) => (car ? Math.round(Season.leagueGrowth(s.year) * (idx === s.team ? 0.5 : 1)) : 0);
+  const pick = (list, side, idx) => list.map((p, i) => `<button class="fr-tp${frTrade[side].includes(i) ? ' on' : ''}" data-side="${side}" data-i="${i}"><b>${Math.min(99, p.ovr + g(idx))}</b> ${p.pos} ${esc(p.first[0])}. ${esc(p.last)} <small>${p.age ?? '?'}y${car ? '' : ` · ${money(p.salary ?? Franchise.salaryOf(p))}`}</small></button>`).join('');
+  const maxCash = Math.max(0, Math.min(bal, car ? 400 : 40) - (Math.min(bal, car ? 400 : 40) % M.step));
+  frTrade.cash = Math.min(frTrade.cash, maxCash);
+  const ev = Franchise.evaluateTrade(s, { team: frTrade.team, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash });
+  const picked = frTrade.mine.length && frTrade.theirs.length;
+  const sal = (l) => l.reduce((t, p) => t + (p.salary ?? Franchise.salaryOf(p)), 0);
+  const facts = picked && !car ? `<span>Salary out <b>${money(sal(ev.out))}</b></span><span>Salary in <b>${money(ev.inc.reduce((t, p) => t + Franchise.salaryOf(p), 0))}</b></span>${ev.payAfter != null ? `<span>Payroll after <b class="${ev.payAfter > Franchise.CAP ? 'warn' : ''}">${money(ev.payAfter)}</b> of ${money(Franchise.CAP)}</span>` : ''}` : '';
+  const counts = picked ? `<span>Your roster after <b>${ev.myAfter ?? mine.length - ev.out.length + ev.inc.length}</b></span>` : '';
+  const hist = car && (s.history || []).length ? `<h4 style="margin:12px 0 4px">Your trades</h4><ul class="fr-hist">${s.history.slice().reverse().slice(0, 8).map((h) => `<li>Year ${h.year} · ${esc(h.text)}</li>`).join('')}</ul>` : '';
+  return `<p class="hint" style="text-align:left;margin:0 0 8px">${car
+    ? 'Trade your teammates (never yourself) to build a better team around you. Pick as many players as you like on each side, and add Rep Points to sweeten a deal.'
+    : 'Pick as many players as you like on each side, and add team cash to sweeten a deal. Stars are worth far more than role players, and cash can only cover part of the gap. You must stay under the cap.'}</p>
+    <div class="fr-sum" style="margin-bottom:8px"><span>Your ${M.name} <b>${M.fmt(bal)}</b></span>${car ? '' : '<span class="hint" style="margin:0">+$1M a game, +$1M more for a win, +$10M each summer</span>'}</div>
     <label>Trade with <select id="frTeam">${teams.map((i) => `<option value="${i}" ${i === frTrade.team ? 'selected' : ''}>${TEAMS[i].city} ${TEAMS[i].name}</option>`).join('')}</select></label>
-    <div class="fr-trade"><div><h4>You give</h4>${pick(s.roster, 'mine')}</div><div><h4>You get</h4>${pick(theirs, 'theirs')}</div></div>
-    <div class="row" style="justify-content:flex-start"><button class="primary" id="frPropose" ${frTrade.mine == null || frTrade.theirs == null ? 'disabled' : ''}>Propose trade</button><span class="fr-msg" id="frMsg">${esc(frTrade.msg)}</span></div>`;
+    <div class="fr-trade"><div><h4>You give <small>${frTrade.mine.length ? `(${frTrade.mine.length})` : ''}</small></h4>${pick(mine, 'mine', s.team)}</div><div><h4>You get <small>${frTrade.theirs.length ? `(${frTrade.theirs.length})` : ''}</small></h4>${pick(theirs, 'theirs', frTrade.team)}</div></div>
+    <div class="fr-cash"><label for="frCash">Add ${M.name}</label><input type="range" id="frCash" min="0" max="${maxCash}" step="${M.step}" value="${frTrade.cash}" ${maxCash ? '' : 'disabled'}><b id="frCashV">${M.fmt(frTrade.cash)}</b></div>
+    ${facts || counts ? `<div class="fr-sum" style="margin-bottom:8px">${facts}${counts}</div>` : ''}
+    <div class="row" style="justify-content:flex-start;align-items:center"><button class="primary" id="frPropose" ${ev.ok ? '' : 'disabled'}>Propose trade</button>${picked && ev.need != null && ev.need <= maxCash ? `<button id="frNeed">Offer ${M.fmt(ev.need)}</button>` : ''}<span class="fr-verdict ${ev.ok ? 'up' : picked ? 'down' : ''}" id="tradeMsg">${esc(frTrade.msg || ev.why)}</span></div>${hist}`;
 }
 function wireFranchiseTab(s) {
   $$('#hubTab [data-rel]').forEach((b) => b.addEventListener('click', () => { const p = s.roster[Number(b.dataset.rel)]; if (p && confirm(`Release ${p.first} ${p.last}? He goes to free agency.`) && Franchise.release(s, Number(b.dataset.rel))) { sfx.menu(); renderHub(); } }));
   $$('#hubTab [data-sign]').forEach((b) => b.addEventListener('click', () => { if (Franchise.sign(s, Number(b.dataset.sign))) { sfx.levelUp(); hud.toast('SIGNED', 'He joins your roster', 2); renderHub(); } }));
   if ($('#frTeam')) {
-    $('#frTeam').onchange = (e) => { frTrade = { team: Number(e.target.value), mine: null, theirs: null, msg: '' }; renderHub(); };
-    $$('#hubTab .fr-tp').forEach((b) => b.addEventListener('click', () => { frTrade[b.dataset.side] = Number(b.dataset.i); frTrade.msg = ''; sfx.menu(); renderHub(); }));
+    $('#frTeam').onchange = (e) => { frTradeReset(Number(e.target.value)); renderHub(); };
+    $$('#hubTab .fr-tp').forEach((b) => b.addEventListener('click', () => {
+      const list = frTrade[b.dataset.side], i = Number(b.dataset.i), at = list.indexOf(i);
+      if (at >= 0) list.splice(at, 1); else list.push(i);
+      frTrade.msg = ''; sfx.menu(); renderHub();
+    }));
+    const M = Franchise.tradeMoney(s), cash = $('#frCash');
+    cash.oninput = () => { $('#frCashV').textContent = M.fmt(Number(cash.value)); };
+    cash.onchange = () => { frTrade.cash = Number(cash.value); frTrade.msg = ''; renderHub(); };
+    if ($('#frNeed')) $('#frNeed').onclick = () => { const ev = Franchise.evaluateTrade(s, { team: frTrade.team, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash }); if (ev.need != null) frTrade.cash = ev.need; frTrade.msg = ''; sfx.menu(); renderHub(); };
     $('#frPropose').onclick = () => {
-      const r = Franchise.proposeTrade(s, frTrade.mine, frTrade.team, frTrade.theirs);
-      if (r.ok) { sfx.levelUp(); hud.toast('TRADE DONE', 'Check your new roster', 2.5); frTrade = { team: frTrade.team, mine: null, theirs: null, msg: 'Deal done!' }; }
+      const r = Franchise.proposeTrade(s, { team: frTrade.team, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash });
+      if (r.ok) { sfx.levelUp(); hud.toast('TRADE DONE', s.kind === 'franchise' ? 'Check your new roster' : 'Your new teammates are in', 2.5); frTradeReset(frTrade.team); frTrade.msg = 'Deal done!'; }
       else { sfx.menu(); frTrade.msg = r.why; }
       renderHub();
     };
@@ -2425,7 +2451,7 @@ function openHub(kind, slot = 1) {
   Franchise.restore();
   const s = Season.load(kind, slot);
   if (!s) { if (kind === 'career') openCareerCreate(); else if (kind === 'franchise') openFranchiseNew(); else openSeasonNew('season'); return; }
-  if (kind === 'franchise') Franchise.apply(s);
+  if (kind === 'franchise' || kind === 'career') Franchise.apply(s);   // trades change league rosters
   session = { kind, save: s };
   rememberLast(kind, slot);
   hubTab = kind === 'career' ? 'upgrades' : kind === 'franchise' ? 'roster' : 'standings';
@@ -2584,7 +2610,7 @@ function renderHub() {
   }
 
   // Tabs
-  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['badges', 'Badges'], ['sponsors', 'Sponsors'], ['log', 'My Games']] : []), ...(kind === 'franchise' ? [['roster', 'Roster'], ['freeagents', 'Free Agents'], ['trade', 'Trades']] : []), ['tactics', 'Tactics'], ...(kind === 'franchise' ? [] : [['kit', 'Kit']]), ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
+  const tabs = [...(kind === 'career' ? [['upgrades', 'Upgrades'], ['badges', 'Badges'], ['sponsors', 'Sponsors'], ['trade', 'Trades'], ['log', 'My Games']] : []), ...(kind === 'franchise' ? [['roster', 'Roster'], ['freeagents', 'Free Agents'], ['trade', 'Trades']] : []), ['tactics', 'Tactics'], ...(kind === 'franchise' ? [] : [['kit', 'Kit']]), ['standings', 'Standings'], ['schedule', 'Schedule'], ['stats', 'Team Stats'], ['playoffs', 'Playoffs'], ...(s.awards || (s.career && (s.career.awards || []).length) ? [['awards', 'Awards']] : []), ['options', 'Options']];
   $('#hubTabs').innerHTML = tabs.map(([k, l]) => `<button class="${k === hubTab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
   $$('#hubTabs button').forEach((b) => b.addEventListener('click', () => { hubTab = b.dataset.k; sfx.menu(); renderHub(); }));
   const body = $('#hubTab');
@@ -2651,7 +2677,7 @@ function renderHub() {
     body.innerHTML = rosterHTML(s); wireFranchiseTab(s);
   } else if (hubTab === 'freeagents' && kind === 'franchise') {
     body.innerHTML = faHTML(s); wireFranchiseTab(s);
-  } else if (hubTab === 'trade' && kind === 'franchise') {
+  } else if (hubTab === 'trade' && (kind === 'franchise' || kind === 'career')) {
     body.innerHTML = tradeHTML(s); wireFranchiseTab(s);
   } else if (hubTab === 'kit') {
     body.innerHTML = `<div style="display:flex;align-items:center;gap:14px;padding:6px 4px">${crest(team, 'crest')}<div><b>${team.city} ${team.name}</b><div class="hint" style="margin:2px 0 0;text-align:left">Change your colors, logo and shoes. Your players wear them in every game.</div></div></div><div class="row"><button id="hubKit" class="primary">Customize kit &amp; shoes</button></div>`;
