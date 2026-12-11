@@ -5,7 +5,7 @@ import { getTactics, tacticsNorm } from './tactics.js';
 import { DIFFICULTY } from './data.js';
 import { input } from './input.js';
 import { sfx } from './audio.js';
-import { custom, applyCustomPlayer, updateCustomPlayer, makeCustomBall, castShadows, ballSideOf, moveBall } from './assets.js';
+import { custom, applyCustomPlayer, updateCustomPlayer, makeCustomBall, castShadows, ballSideOf, moveBall, settleHold } from './assets.js';
 import { Referees, buildBenches, seatPos } from './referee.js';
 import { Director } from './highlights.js';
 import { simCareerLine } from './season.js';
@@ -2120,18 +2120,23 @@ export class Game {
   // ---------- Ball physics ----------
   updateBall(dt) {
     const b = this.ball;
+    this.ballFrame = (this.ballFrame || 0) + 1;
     b.ignoreT = Math.max(0, b.ignoreT - dt);
     if (b.ignoreT <= 0) b.ignore = null;
     if (b.state === 'held' && b.holder) {
       const p = b.holder;
       b.spin = 0;
       const H = p.ballHold;
+      let hold = 'drib';   // which hold has it this frame
       if (H && H.kind === 'shot' && (p.state === 'shoot' || p.state === 'ft')) {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // in the shooter's hands (motion-captured shot)
+        hold = 'shot';
       } else if (H && H.kind === 'finish' && p.state === 'layup') {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // in the finishing hand
+        hold = H.both ? 'finish2' : 'finish';
       } else if (H && (H.kind === 'hands' || (H.kind === 'shot' && (p.pumpT || 0) > 0)) && p.state === 'idle') {
         b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);       // chinned, caught into the chest, or up in a pump fake
+        hold = H.kind === 'shot' ? 'pump' : 'hands';
         // remember where the hands have it (in his own space), so the first dribble starts from there
         const c = Math.cos(p.facing), s = Math.sin(p.facing);
         p.holdFrom = { x: H.x * c - H.z * s, y: H.y, z: H.x * s + H.z * c, t: this.time, fresh: true };
@@ -2139,9 +2144,10 @@ export class Game {
         const u = Math.min(1, p.actionT / 0.3);
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
         b.pos.set(p.pos.x + fwd.x * 0.2, p.y + p.data.height * (0.62 + 0.42 * u), p.pos.z + fwd.z * 0.2);
+        hold = 'gen';
       } else if (p.state === 'dunk') {
-        if (H && H.kind === 'dunk') b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z);   // in the model's dunking hand
-        else { p.handWorld(true, b.pos); b.pos.y += 0.06; }
+        if (H && H.kind === 'dunk') { b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z); hold = 'dunk'; }   // in the model's dunking hand
+        else { p.handWorld(true, b.pos); b.pos.y += 0.06; hold = 'dunkhand'; }
       } else {
         const sp = Math.hypot(p.vel.x, p.vel.z);
         b.dribblePhase += dt * (6.5 + sp * 0.9);
@@ -2152,6 +2158,7 @@ export class Game {
           b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c);
           if (mb.bounce) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
           p.mvCarry = true; b.lastCos = 1; p.holdFrom = null;
+          settleHold(p, b.pos, 'move', dt, this.ballFrame, BALL_R);
           return;
         }
         if (p.mvCarry) { p.mvCarry = false; b.dribblePhase = Math.round(b.dribblePhase / Math.PI) * Math.PI; }   // back into the rhythm from the top of a bounce
@@ -2169,7 +2176,8 @@ export class Game {
         const side = ballSideOf(p);
         const off = tmp.set(0.3 * side, 0, 0.32).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.facing);
         let handY = p.data.height * 0.47;
-        if (H && H.kind === 'dribble') { off.set(H.x, 0, H.z); handY = H.y - BALL_R * 1.25; }   // under the dribbling hand
+        hold = 'drib0';
+        if (H && H.kind === 'dribble') { off.set(H.x, 0, H.z); handY = H.y - BALL_R * 1.25; hold = 'drib'; }   // under the dribbling hand
         b.pos.set(p.pos.x + off.x, BALL_R + (handY - BALL_R) * bounce + p.y, p.pos.z + off.z);
         // Out of a two-hand hold (a rebound chinned, a catch, a pump fake): he pushes the ball from his chest down into the first
         // dribble, landing on the first bounce whatever his speed
@@ -2185,6 +2193,7 @@ export class Game {
           } else p.holdFrom = null;
         }
       }
+      settleHold(p, b.pos, hold, dt, this.ballFrame, BALL_R);
       return;
     }
     if (b.state === 'pass') {

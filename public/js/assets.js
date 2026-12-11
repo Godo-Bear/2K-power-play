@@ -709,9 +709,11 @@ function updateOverlays(player, dt, state, speed, ctx) {
       const cyc = o.dur / RUN.strides;
       const ph = (((player.walkPhase || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       applyOverlay(o, (ph / (Math.PI * 2)) * cyc, o.w, false);
-      // a ball just caught or rebounded on the run is held in both hands (the pose takes the arms), the legs keep running
+      // a ball just caught or rebounded on the run is held in both hands (the pose takes the arms), the legs keep running;
+      // a finish or a dunk takes the whole body from its first frame (it gathers the ball straight off the run)
       const holding = ctx.hasBall && ((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0);
-      if (o.w > 0.5) { res.arms = !holding; res.legs = true; }
+      const finishing = state === 'layup' || state === 'dunk';
+      if (o.w > 0.5 && !finishing) { res.arms = !holding; res.legs = true; }
     }
   }
   // Jumping without the ball in a shot (blocks, rebounds, contests, jump balls): the captured jump's arms and upper body,
@@ -733,7 +735,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
   if (!ctx.overlays) { for (const k of ['jumpshot', 'dribbleLeft', 'dribbleRight']) if (O[k]) O[k].w = 0; return res; }
   const shooting = (state === 'shoot' || state === 'ft') && !!O.jumpshot && !(ctx.pumpT > 0);
   const pumping = !!O.jumpshot && ctx.pumpT > 0 && ctx.hasBall && !shooting;
-  const dribbling = !shooting && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0) && !ctx.stumble
+  const dribbling = !shooting && !pumping && ctx.hasBall && ctx.dribblePhase != null && !ctx.move && !ctx.airborne && !(ctx.postT > 0) && !(ctx.passT > 0) && !ctx.stumble
     && !(ctx.chinT > 0) && !(ctx.catchT > 0)   // a rebound or a catch is held in both hands first
     && (state === 'dribble' || state === 'idle' || state === 'walk' || state === 'run');
   const dk = (ctx.ballSide || 1) > 0 ? 'dribbleLeft' : 'dribbleRight';   // +x is the player's left
@@ -793,7 +795,7 @@ function recordBallHold(player, ctx, state) {
     _ov.setFromMatrixPosition(kr.matrixWorld); _ov2.setFromMatrixPosition(kl.matrixWorld);
     const both = (ctx.actionT || 0) < (ctx.style === 'floater' ? 0.22 : 0.13);
     const k = both ? _ov.add(_ov2).multiplyScalar(0.5) : player.finishHand === 'left' ? _ov2 : _ov;
-    player.ballHold = { kind: 'finish', x: k.x - r0.x, y: k.y + (both ? 0.02 : 0.1) - r0.y, z: k.z - r0.z };
+    player.ballHold = { kind: 'finish', both, x: k.x - r0.x, y: k.y + (both ? 0.02 : 0.1) - r0.y, z: k.z - r0.z };
     return;
   }
   if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0) && !ctx.airborne && !(O && O.jumpshot && O.jumpshot.w > 0.6)) {
@@ -816,6 +818,50 @@ function recordBallHold(player, ctx, state) {
   const r = player.root.position;
   if (shot) { _ov.add(_ov2).multiplyScalar(0.5); player.ballHold = { kind: 'shot', x: _ov.x - r.x, y: _ov.y + 0.04 - r.y, z: _ov.z - r.z }; }
   else { const k = dk === 'dribbleLeft' ? _ov2 : _ov; player.ballHold = { kind: 'dribble', x: k.x - r.x, y: k.y - r.y, z: k.z - r.z }; }
+}
+
+// The ball changing holds (the dribble picked up into a shot, the captured shot taking over his hands, the finishing hand
+// taking it, the dribbling hand letting go): instead of jumping to the new hold it eases in from where it was, carrying on
+// the way it was moving. Worked in his own space, so it travels with him. Used by the game and the Move Guide: pos is where
+// the hold has put the ball (moved while easing), frame counts the caller's ball updates, R is the ball's radius.
+export function settleHold(p, pos, hold, dt, frame, R) {
+  const c = Math.cos(p.facing), s = Math.sin(p.facing);
+  const dx = pos.x - p.pos.x, dz = pos.z - p.pos.z;
+  const x = dx * c - dz * s, y = pos.y - p.y, z = dx * s + dz * c;   // where this hold has it
+  const last = p.bl && p.bl.f === frame - 1 ? p.bl : null;   // where he had it a frame ago
+  const bouncing = (h) => h === 'drib' || h === 'drib0' || h === 'move';
+  if (hold === 'move') p.ease = null;   // a dribble move carries the ball on its own path
+  else if (last && last.hold !== hold) {
+    // The offset keeps its own speed: off the bounce into his hands that is all the ball's; between two holds (or two
+    // dribbles) the new one is taken to move as the old one did. Measured against where the new hold was a frame ago,
+    // so the ball carries straight on instead of stalling for a frame
+    const own = bouncing(last.hold) && !bouncing(hold);
+    const ox = last.x - x + (own ? 0 : last.tvx * dt), oy = last.y - y + (own ? 0 : last.tvy * dt), oz = last.z - z + (own ? 0 : last.tvz * dt);
+    const d = Math.hypot(ox, oy, oz);
+    if (d > 0.02 && d < 1.8) {
+      let vx = last.vx - (own ? 0 : last.tvx), vy = last.vy - (own ? 0 : last.tvy), vz = last.vz - (own ? 0 : last.tvz);
+      const v = Math.hypot(vx, vy, vz);
+      if (v > 6) { vx *= 6 / v; vy *= 6 / v; vz *= 6 / v; }
+      p.ease = { ox, oy, oz, vx, vy, vz, t: 0, dur: Math.min(0.15, 0.06 + d * 0.1) };
+    } else p.ease = null;
+  }
+  let fx = x, fy = y, fz = z;
+  const E = p.ease;
+  if (E) {
+    E.t += dt;
+    const u = E.t / E.dur;
+    if (u >= 1) p.ease = null;
+    else {
+      // Hermite: from the old spot at its old speed, onto the hold at rest relative to it
+      const h0 = (1 + 2 * u) * (1 - u) * (1 - u), h1 = u * (1 - u) * (1 - u) * E.dur;
+      fx += E.ox * h0 + E.vx * h1; fy += E.oy * h0 + E.vy * h1; fz += E.oz * h0 + E.vz * h1;
+      pos.set(p.pos.x + fx * c + fz * s, Math.max(R, p.y + fy), p.pos.z - fx * s + fz * c);
+    }
+  }
+  const tv = last && last.hold === hold;
+  p.bl = { hold, f: frame, x: fx, y: fy, z: fz,
+    vx: last ? (fx - last.x) / dt : 0, vy: last ? (fy - last.y) / dt : 0, vz: last ? (fz - last.z) / dt : 0,
+    tx: x, ty: y, tz: z, tvx: tv ? (x - last.tx) / dt : 0, tvy: tv ? (y - last.ty) / dt : 0, tvz: tv ? (z - last.tz) / dt : 0 };
 }
 
 // ---------- The ball in a dribble move ----------
@@ -1344,7 +1390,8 @@ function choosePose(p, state, ctx) {
     // Keyframed finishes (gather, knee drive, extension, wrist flick, arms out to land), with the outside hand
     let k = sampleKeys(FIN_KEYS[style] || FIN_KEYS.layup, ctx.actionT || 0);
     if (p.finishHand === 'left') k = mirrorPose(k);
-    out.aL = k.aL; out.aR = k.aR; out.lL = k.lL; out.lR = k.lR; out.rate = 40;
+    // the limbs come off the run gently, then track the keys tightly (the gather is quick, but not a lurch)
+    out.aL = k.aL; out.aR = k.aR; out.lL = k.lL; out.lR = k.lR; out.rate = 16 + 24 * Math.min(1, (ctx.actionT || 0) / 0.12);
   } else if (state === 'dunk') {
     // Keyframed dunks, timed to the game's dunk (the ball is released at 0.38 s, he lands at about 0.55 s): gather, lift, cock, slam, hang, land
     const t = ctx.actionT || 0;

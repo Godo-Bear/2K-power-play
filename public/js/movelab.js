@@ -3,7 +3,7 @@
 // It runs on the same player poses and the same timings the game uses (assets.js, player.js), so what you see here is what you get in a game.
 import * as THREE from 'three';
 import { Player } from './player.js';
-import { applyCustomPlayer, updateCustomPlayer, makeCustomBall, ballSideOf, moveBall } from './assets.js';
+import { applyCustomPlayer, updateCustomPlayer, makeCustomBall, ballSideOf, moveBall, settleHold } from './assets.js';
 import { C } from './arena.js';
 
 const R = 0.12;                                    // ball radius
@@ -601,6 +601,7 @@ export class MoveLab {
   stepBall(dt) {
     const b = this.ball, m = this.ballMesh;
     m.visible = b.mode !== 'hidden';
+    this.ballFrame = (this.ballFrame || 0) + 1;
     if (b.mode === 'dribble' && b.holder) {
       const p = b.holder, side = ballSideOf(p);
       b.t += dt;
@@ -608,22 +609,44 @@ export class MoveLab {
       p.labPhase = (p.labPhase || 0) + dt * (6.5 + sp * 0.9);          // the game's dribble rhythm
       const mb = moveBall(p, b.pos, R);
       if (!mb && p.mvCarry) { p.mvCarry = false; p.labPhase = Math.round(p.labPhase / Math.PI) * Math.PI; }
-      const k = Math.abs(Math.cos(p.labPhase));
       const H = p.ballHold;
-      if (mb) {
+      const pumping = H && H.kind === 'shot' && (p.pumpT || 0) > 0;
+      const c = Math.cos(p.facing), s = Math.sin(p.facing);
+      // out of the pump fake he pushes the ball from his hands down into the next bounce, as in the game
+      if (p.labPumped && !pumping) { p.labPumped = false; p.labPhase = Math.ceil(p.labPhase / Math.PI) * Math.PI; p.labFrom = { ...p.labHand, ph0: p.labPhase }; }
+      const k = Math.abs(Math.cos(p.labPhase));
+      if (pumping) {
+        b.pos.set(p.pos.x + H.x, p.y + H.y, p.pos.z + H.z); p.labPumped = true;   // up in the pump fake, as in the game
+        p.labHand = { x: H.x * c - H.z * s, y: H.y, z: H.x * s + H.z * c };
+      } else if (mb) {
         // the same move path as the game
-        const c = Math.cos(p.facing), s = Math.sin(p.facing);
-        b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c); p.mvCarry = true;
-      } else if (H && H.kind === 'dribble') b.pos.set(p.pos.x + H.x, R + (H.y - R * 1.25 - R) * k + p.y, p.pos.z + H.z);
-      else {
-        const hand = p.data.height * 0.48;
-        const lx = side * 0.32, lz = 0.36 + sp * 0.05, c = Math.cos(p.facing), s = Math.sin(p.facing);
-        b.pos.set(p.pos.x + lx * c + lz * s, R + (hand - R) * k, p.pos.z - lx * s + lz * c);
+        b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c); p.mvCarry = true; p.labFrom = null;
+      } else {
+        let top;
+        if (H && H.kind === 'dribble') { top = H.y - R * 1.25; b.pos.set(p.pos.x + H.x, R + (top - R) * k + p.y, p.pos.z + H.z); }
+        else {
+          top = p.data.height * 0.48;
+          const lx = side * 0.32, lz = 0.36 + sp * 0.05;
+          b.pos.set(p.pos.x + lx * c + lz * s, R + (top - R) * k, p.pos.z - lx * s + lz * c);
+        }
+        const hf = p.labFrom;
+        if (hf) {
+          const u = (p.labPhase - hf.ph0) / (Math.PI / 2);   // 0 in his hands → 1 on the floor
+          if (u < 1) {
+            const e = u * u * (3 - 2 * u), hy = hf.y + (top - hf.y) * e;
+            b.pos.x += (p.pos.x + hf.x * c + hf.z * s - b.pos.x) * (1 - e);
+            b.pos.z += (p.pos.z - hf.x * s + hf.z * c - b.pos.z) * (1 - e);
+            b.pos.y = R + (hy - R) * k + p.y;
+          } else p.labFrom = null;
+        }
       }
+      // a change of hold eases in, as in the game
+      settleHold(p, b.pos, pumping ? 'pump' : mb ? 'move' : H && H.kind === 'dribble' ? 'drib' : 'drib0', dt, this.ballFrame, R);
     } else if (b.mode === 'hands' && b.holder) {
-      const H = b.holder.ballHold;
-      if (H && H.kind !== 'dribble') b.pos.set(b.holder.pos.x + H.x, b.holder.y + H.y, b.holder.pos.z + H.z);
+      const H = b.holder.ballHold, held = H && H.kind !== 'dribble';
+      if (held) b.pos.set(b.holder.pos.x + H.x, b.holder.y + H.y, b.holder.pos.z + H.z);
       else this.handOf(b.holder, b.hands, b.pos);
+      settleHold(b.holder, b.pos, held ? H.kind + (H.both ? '2' : '') : 'hand-' + b.hands, dt, this.ballFrame, R);
     } else if (b.mode === 'fly') {
       b.t += dt;
       const u = Math.min(1, b.t / b.dur);
@@ -666,7 +689,7 @@ export class MoveLab {
     p.pos.set(x, 0, z); p.vel.set(0, 0, 0); p.desired.set(0, 0, 0);
     p.facing = p.targetFacing = face; p.faceTarget = null;
     p.y = 0; p.jumpT = -1; p.state = 'idle'; p.actionT = 0; p.released = false; p.shotStyle = null; p.releaseAt = 0;
-    p.moveT = p.spinT = p.hesiT = p.burstT = p.pumpT = p.postT = p.passT = p.stumbleT = p.rhythmT = p.stealImmuneT = 0; p.fallen = false;
+    p.moveT = p.spinT = p.hesiT = p.burstT = p.pumpT = p.postT = p.passT = p.stumbleT = p.rhythmT = p.stealImmuneT = 0; p.fallen = false; p.labFrom = null; p.labPumped = false; p.ease = null; p.bl = null;
     p.moveName = ''; p.passStyle = null; p.passLocal = null; p.stealStyle = null; p.euroDir = null; p.stealTarget = null; p.crossSide = 1;
     p.sprinting = false; p.defending = false; p.stamina = 1; p.energy = 1;
     p.root.visible = true;
