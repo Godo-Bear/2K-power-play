@@ -371,9 +371,9 @@ export function buildArena(scene, home, away, opts = {}) {
   jumboBox.position.set(0, 13.5, 0);
   root.add(jumboBox);
 
-  placeCustomArena(root);
+  placeCustomArena(root, !!opts.copy);
   // Optional court model replaces the built-in floor and hoop visuals (physics stay the same)
-  if (opts.courtStyle === 'classic' && placeCustomCourt(root) && !pal) {
+  if (opts.courtStyle === 'classic' && placeCustomCourt(root, !!opts.copy) && !pal) {
     floor.visible = false;
     hoops.forEach((h) => { h.group.visible = false; });
   }

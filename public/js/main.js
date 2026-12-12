@@ -33,6 +33,7 @@ import { gameStory, quarterStory, pickReel } from './highlights.js';
 import { initFriends, openFriends, friendsBadge } from './friends.js';
 import { newDay, attachTrophies, renderTrophies, claimDaily, payOut, hasUnclaimed } from './trophies.js';
 import * as Season from './season.js';
+import { playSigning, signingActive, signingPress } from './signing.js';
 import { initAdmin, openAdmin } from './admin.js';
 import { collectGifts, fetchAnnouncements, seenAnnouncements, markSeen } from './gifts.js';
 import { auth, heartbeat, checkSession, register as authRegister, login as authLogin, logout as authLogout } from './auth.js';
@@ -556,6 +557,13 @@ $('#fnCreate').addEventListener('click', () => {
 $('#tileFranchise').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); openHub('franchise'); });
 
 const money = (v) => `$${v}M`;
+// The signing cutscene for a player joining your team. Resolves true when it played, false when it is switched off or
+// cannot run (the caller then just shows a toast).
+function signingScene(s, player, kind, detail, from = null) {
+  if (settings.cutscenes === false || !player) return Promise.resolve(false);
+  return playSigning({ player, team: TEAMS[s.team], from: from != null && TEAMS[from] ? TEAMS[from] : null, kind, detail, quality: settings.gfx, courtStyle: settings.court });
+}
+const orToast = (title, sub) => (played) => { if (!played) { sfx.levelUp(); hud.toast(title, sub, 2.5); } };
 const ageCls = (p) => (p.age <= 23 ? 'young' : p.age >= 32 ? 'old' : '');
 function rosterHTML(s) {
   const pay = Franchise.payroll(s), L = Franchise.lineup(s.roster);
@@ -600,7 +608,10 @@ function tradeHTML(s) {
 }
 function wireFranchiseTab(s) {
   $$('#hubTab [data-rel]').forEach((b) => b.addEventListener('click', () => { const p = s.roster[Number(b.dataset.rel)]; if (p && confirm(`Release ${p.first} ${p.last}? He goes to free agency.`) && Franchise.release(s, Number(b.dataset.rel))) { sfx.menu(); renderHub(); } }));
-  $$('#hubTab [data-sign]').forEach((b) => b.addEventListener('click', () => { if (Franchise.sign(s, Number(b.dataset.sign))) { sfx.levelUp(); hud.toast('SIGNED', 'He joins your roster', 2); renderHub(); } }));
+  $$('#hubTab [data-sign]').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.sign), p = s.fa[i];
+    if (Franchise.sign(s, i)) { renderHub(); signingScene(s, p, 'signed', `${money(p.salary)} a year`).then(orToast('SIGNED', 'He joins your roster')); }
+  }));
   if ($('#frTeam')) {
     $('#frTeam').onchange = (e) => { frTradeReset(Number(e.target.value)); renderHub(); };
     $$('#hubTab .fr-tp').forEach((b) => b.addEventListener('click', () => {
@@ -613,10 +624,16 @@ function wireFranchiseTab(s) {
     cash.onchange = () => { frTrade.cash = Number(cash.value); frTrade.msg = ''; renderHub(); };
     if ($('#frNeed')) $('#frNeed').onclick = () => { const ev = Franchise.evaluateTrade(s, { team: frTrade.team, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash }); if (ev.need != null) frTrade.cash = ev.need; frTrade.msg = ''; sfx.menu(); renderHub(); };
     $('#frPropose').onclick = () => {
-      const r = Franchise.proposeTrade(s, { team: frTrade.team, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash });
-      if (r.ok) { sfx.levelUp(); hud.toast('TRADE DONE', s.kind === 'franchise' ? 'Check your new roster' : 'Your new teammates are in', 2.5); frTradeReset(frTrade.team); frTrade.msg = 'Deal done!'; }
+      const from = frTrade.team, r = Franchise.proposeTrade(s, { team: from, give: frTrade.mine, get: frTrade.theirs, cash: frTrade.cash });
+      if (r.ok) { frTradeReset(from); frTrade.msg = 'Deal done!'; }
       else { sfx.menu(); frTrade.msg = r.why; }
       renderHub();
+      if (r.ok) {
+        // the best player coming in gets the cutscene
+        const star = r.inc.slice().sort((a, b) => b.ovr - a.ovr)[0], more = r.inc.length - 1;
+        signingScene(s, star, 'traded', `From the ${TEAMS[from].city} ${TEAMS[from].name}${more ? ` (plus ${more} more)` : ''}`, from)
+          .then(orToast('TRADE DONE', s.kind === 'franchise' ? 'Check your new roster' : 'Your new teammates are in'));
+      }
     };
   }
 }
@@ -634,7 +651,14 @@ function offseasonHTML(s) {
   return `<h4>✍️ Free agency is open</h4><p style="margin:4px 0 8px;font-size:13px">Sign players in the Free Agents tab, trade in the Trades tab, then start the season.</p>${changes}<button class="primary" id="frStartYear">Start Year ${s.year}</button>`;
 }
 function wireOffseason(s) {
-  $$('#hubNext [data-draft]').forEach((b) => b.addEventListener('click', () => { if (Franchise.draftPick(s, Number(b.dataset.draft))) { sfx.levelUp(); hud.toast('DRAFTED', 'A new rookie joins the team', 2); renderHub(); } }));
+  $$('#hubNext [data-draft]').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.draft), o = s.offseason, p = o && o.cls[i];
+    const round = o ? o.made : 0, n = o ? o.order.length : 0, overall = o ? o.picks[round] + 1 : 0;
+    if (Franchise.draftPick(s, i)) {
+      renderHub();
+      signingScene(s, p, 'drafted', `Round ${round + 1}, pick ${overall - round * n} (number ${overall} overall)`).then(orToast('DRAFTED', 'A new rookie joins the team'));
+    }
+  }));
   if ($('#frStartYear')) $('#frStartYear').onclick = () => { Franchise.finishOffseason(s); sfx.select(); hubTab = 'roster'; renderHub(); };
 }
 
@@ -903,6 +927,7 @@ $('#optMute').checked = settings.mute;
 $('#optVoice').checked = settings.voice;
 $('#optRecaps').checked = settings.recaps !== false;
 $('#optLT').checked = settings.lowerThirds !== false;
+$('#optCut').checked = settings.cutscenes !== false;
 $('#optBallMark').checked = settings.ballMark !== false;
 $('#optMouseLock').checked = settings.mouseLock !== false;
 $('#optCtlHelp').checked = !!settings.ctlHelp;
@@ -965,6 +990,7 @@ $('#optMute').addEventListener('change', (e) => { settings.mute = e.target.check
 $('#optRecaps').addEventListener('change', (e) => { settings.recaps = e.target.checked; if (game) game.opts.recaps = settings.recaps; saveSettings(); });
 $('#optBallMark').addEventListener('change', (e) => { settings.ballMark = e.target.checked; saveSettings(); });
 $('#optMouseLock').addEventListener('change', (e) => { settings.mouseLock = e.target.checked; saveSettings(); });
+$('#optCut').addEventListener('change', (e) => { settings.cutscenes = e.target.checked; saveSettings(); });
 $('#optLT').addEventListener('change', (e) => { settings.lowerThirds = e.target.checked; if (!e.target.checked) stopLowerThirds(); saveSettings(); });
 $('#optVoice').addEventListener('change', (e) => { settings.voice = e.target.checked; setVoice(settings.voice && !settings.mute); saveSettings(); });
 $('#optMusic').addEventListener('change', (e) => { settings.music = e.target.checked; saveSettings(); musicMaybe(); });
@@ -2480,6 +2506,10 @@ $('#snStart').addEventListener('click', () => {
   rememberLast(kind, s.slot || 1);
   hubTab = kind === 'career' ? 'upgrades' : 'standings';
   renderHub(); show('hub');
+  if (kind === 'career') {
+    const me = Season.careerTeamData(s).roster.find((p) => p.isMe);
+    if (me) signingScene(s, { ...me, age: s.career.age || null }, 'joined', 'Your career starts here');
+  }
 });
 
 function openCareerCreate() {
@@ -2583,7 +2613,10 @@ function renderHub() {
         <p>${s.control === 'team' ? 'You switch between all five players, like a normal game.' : `You stay on ${esc(s.career.first)} the whole game. Teammates play on their own. Press Pass to call for the ball.`}</p></div>` : ''}
       ${healthHTML(s)}${offersHTML(s)}
       ${hr.meOut ? `<button class="primary" id="hubSim">Simulate (you are out)</button>` : `<button class="primary" id="hubPlay">Play Game</button><button id="hubSim">Simulate</button>${kind === 'career' && hr.tired.some((x) => x.isMe) ? '<button id="hubRest">Rest my player</button>' : ''}`}`;
-    $$('#hubNext [data-sign]').forEach((b) => b.addEventListener('click', () => { if (Season.signOffer(s, b.dataset.sign)) { sfx.levelUp(); hud.toast('SIGNED', 'Starting from your next game', 3); renderHub(); } }));
+    $$('#hubNext [data-sign]').forEach((b) => b.addEventListener('click', () => {
+      const p = (s.offers || []).find((x) => String(x.pid) === String(b.dataset.sign));
+      if (Season.signOffer(s, b.dataset.sign)) { renderHub(); signingScene(s, p, 'signed', 'He starts from your next game').then(orToast('SIGNED', 'Starting from your next game')); }
+    }));
     if ($('#hubRest')) $('#hubRest').onclick = () => { Season.simUserGame(s, { rest: true }); sfx.menu(); session.lastSim = null; maybeChampion(s) || maybeAwards(s) || renderHub(); };
     $$('#hubControl button').forEach((b) => b.addEventListener('click', () => { s.control = b.dataset.v; Season.save(s); sfx.menu(); renderHub(); }));
     if ($('#hubPlay')) $('#hubPlay').onclick = () => playHubGame();
@@ -3453,6 +3486,7 @@ function frame() {
   dtSmooth = dtSmooth * 0.72 + rawDt * 0.28;
   const dt = Math.abs(rawDt - dtSmooth) > 0.012 ? rawDt : dtSmooth;
   lastNow = now; elapsed += dt;
+  if (signingActive()) { pollInput(); if (input.pressed.shoot || input.pressed.pass || input.pressed.pause) signingPress(); return; }   // a signing cutscene has the screen (and the graphics card)
   const t = elapsed;
   if (window.pph.manual) { renderer.render(scene, camera); return; } // test hook: game stepped externally
   pollPadCapture();

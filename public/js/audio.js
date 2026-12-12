@@ -4,6 +4,7 @@ let master = null;
 let crowdGain = null;
 let muted = false;
 let quiet = false; // attract mode: game sounds off, UI sounds still on
+export function isQuiet() { return quiet; }
 export function setQuiet(q) { quiet = q; if (crowdGain && ctx) crowdGain.gain.setTargetAtTime(q ? 0.03 : 0.12, ctx.currentTime, 0.3); }
 
 export function initAudio() {
@@ -100,6 +101,7 @@ export const sfx = {
   // the crowd's other voices: a rising "ooh" on a near miss, boos for calls against the home team, claps, and the defense chant
   ooh() { if (!ctx || quiet) return; tone(300, 0.7, 'sine', 0.05, 520); noiseBurst(0.7, 900, 'bandpass', 0.05, 0.8); },
   boo() { if (!ctx || quiet) return; tone(190, 1.1, 'sawtooth', 0.035, 150); tone(236, 1.1, 'sawtooth', 0.025, 176); noiseBurst(1.1, 500, 'bandpass', 0.06, 0.7); },
+  shutter() { if (!ctx || quiet) return; noiseBurst(0.025, 5200, 'highpass', 0.1); setTimeout(() => noiseBurst(0.035, 3800, 'highpass', 0.07), 55); },   // a press camera
   clap(n = 3) { if (!ctx || quiet) return; for (let i = 0; i < n; i++) setTimeout(() => noiseBurst(0.07, 2400, 'bandpass', 0.22, 1.4), i * 230); },
   chant() {
     if (!ctx || quiet) return;

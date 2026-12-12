@@ -1207,6 +1207,7 @@ function bendFor(state, speed, ctx) {
 }
 // Where he looks
 function lookTarget(player, state, ctx, out) {
+  if (ctx.lookAt) return out.copy(ctx.lookAt);            // a cutscene says where he looks
   if (ctx.refSignal || !ctx.ballPos) return ctx.ballPos ? out.copy(ctx.ballPos) : null;
   if (['shoot', 'ft', 'layup', 'dunk'].includes(state) && ctx.hoop) return out.set(ctx.hoop.x, 3.05, ctx.hoop.z || 0);   // eyes on the rim
   if (ctx.hasBall && ctx.hoop) {
@@ -1306,6 +1307,7 @@ function signatureArm(player, yaw, model) {
 }
 
 function choosePose(p, state, ctx) {
+  if (ctx.cutPose) return { aL: null, aR: null, lL: null, lR: null, ...ctx.cutPose };   // a cutscene poses him itself (handshake, wave)
   const out = { aL: null, aR: null, lL: null, lR: null };
   const mir = (d) => [-d[0], d[1], d[2]];
   const both = (u, f) => { out.aL = [u, f]; out.aR = [mir(u), mir(f)]; };
@@ -1653,7 +1655,7 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
     + weight + (state === 'steal' ? 0.3 : 0) + (state === 'dive' ? (ctx.actionT < 0.3 ? 0.6 + ctx.actionT * 2.5 : 1.3) : 0)
     + (ctx.stumble ? (ctx.stumble.big ? sampleCurve(FALL_LEAN, ctx.stumble.u) : -0.22 * Math.sin(ctx.stumble.u * Math.PI)) : 0)
     + (state === 'layup' ? finishLean(ctx.style, ctx.actionT || 0) : 0) + (ctx.celeb && celebrationFor(ctx) ? CEL[celebrationFor(ctx)].lean : 0) + (ctx.passT > 0 ? 0.16 * Math.sin(Math.min(1, (0.32 - ctx.passT) / 0.32) * Math.PI) : 0)
-    + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (state === 'shoot' && player.shotSig ? player.shotSig.lean : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
+    + (ctx.cutLean || 0) + (state === 'shoot' && ctx.style === 'fadeaway' ? -0.3 : 0) + (state === 'shoot' && player.shotSig ? player.shotSig.lean : 0) + (ctx.move === 'stepback' ? -0.16 : 0) + (ctx.move === 'hesi' ? -0.1 : 0);
   h.rotation.x += (lean - h.rotation.x) * Math.min(1, dt * (state === 'dunk' ? 18 : 8));   // a dunk's lean snaps
   // Life in the body: a bounce on every stride, a shoulder sway, and slow breathing when standing still
   player.life = (player.life || 0) + dt;
@@ -1782,15 +1784,16 @@ function placeModel(scene, model, cfg) {
   scene.add(model);
 }
 
-export function placeCustomArena(scene) {
+// copy: place copies only, leaving the loaded models where they are (a second scene, like the signing cutscene)
+export function placeCustomArena(scene, copy = false) {
   for (const { scene: model, cfg } of custom.arenaModels) {
     const copies = cfg.copies && cfg.copies.length ? cfg.copies : [cfg];
-    copies.forEach((c, i) => placeModel(scene, i === 0 ? model : model.clone(), { ...cfg, ...c }));
+    copies.forEach((c, i) => placeModel(scene, i === 0 && !copy ? model : model.clone(), { ...cfg, ...c }));
   }
 }
 
 // Returns true when the custom court model was placed (the built-in floor/hoops get hidden)
-export function placeCustomCourt(scene) {
+export function placeCustomCourt(scene, copy = false) {
   if (!custom.courtModel) return false;
   const { scene: model, cfg } = custom.courtModel;
   // Parts of a model that do not belong on a basketball court can be switched off by material or mesh name ("hide" in assets.json)
@@ -1800,7 +1803,7 @@ export function placeCustomCourt(scene) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     if (hide.includes(o.name) || mats.some((m) => m && hide.includes(m.name))) o.visible = false;
   });
-  placeModel(scene, model, cfg);
+  placeModel(scene, copy ? model.clone() : model, cfg);
   return true;
 }
 
