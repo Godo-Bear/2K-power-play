@@ -28,6 +28,8 @@ export class ServerMatch {
     this.readySlots = new Set();
     this.result = null;
     this.names = {};
+    this.playT = 0;          // seconds of live play so far
+    this.active = {};        // when (in live play) each seat last touched the stick or a button
     const scene = new THREE.Scene();
     const home = TEAMS[setup.home], away = TEAMS[setup.away];
     const arena = buildArena(scene, home, away, {});
@@ -37,6 +39,7 @@ export class ServerMatch {
     for (const x of setup.seats) {
       const inp = (this.remotes[x.slot] = makeRemoteInput());
       this.names[x.slot] = x.name;
+      this.active[x.slot] = 0;
       controllers[x.side].push(inp);
       locks[x.side].push(x.pos);
       netSeats.push({ slot: x.slot, side: x.side === 'home' ? 0 : 1, which: controllers[x.side].length });
@@ -82,7 +85,14 @@ export class ServerMatch {
   get started() { return this.game.state !== 'intro'; }
   get over() { return this.game.state === 'over'; }
 
-  input(slot, m) { const r = this.remotes[slot]; if (r && m && typeof m === 'object') r.receive(m); }
+  input(slot, m) {
+    const r = this.remotes[slot];
+    if (!r || !m || typeof m !== 'object') return;
+    r.receive(m);
+    if (r.moveX || r.moveY || r._held || r._tap) this.active[slot] = this.playT;
+  }
+  // Seats that have touched nothing for `secs` of live play (away from the game: two of those would tie 0-0 for ever)
+  idle(secs) { return Object.keys(this.remotes).map(Number).filter((s) => this.playT - (this.active[s] || 0) > secs); }
 
   // A player has the court loaded; the tip-off waits for everyone
   ready(slot) {
@@ -98,7 +108,7 @@ export class ServerMatch {
   }
 
   // Someone left: the CPU takes over their player (a teammate, if any, carries on)
-  drop(slot) {
+  drop(slot, why = 'LEFT') {
     const g = this.game, r = this.remotes[slot];
     if (!r) return;
     for (const t of g.teams) {
@@ -111,7 +121,7 @@ export class ServerMatch {
     }
     g.netSeats = g.netSeats.filter((x) => x.slot !== slot);
     delete this.remotes[slot];
-    this.queue.push({ h: 'toast', a: [`${String(this.names[slot] || 'A player').toUpperCase()} LEFT`, 'The CPU has taken over their player', 3] });
+    this.queue.push({ h: 'toast', a: [`${String(this.names[slot] || 'A player').toUpperCase()} ${why}`, 'The CPU has taken over their player', 3] });
     this.beginIfReady();
   }
 
@@ -124,6 +134,7 @@ export class ServerMatch {
       for (let i = 0; i < frames; i++) {
         for (const r of Object.values(this.remotes)) r.tick();
         this.game.update(STEP);
+        if (this.game.state === 'live') this.playT += STEP;
       }
     });
     this.statsT += frames * STEP;

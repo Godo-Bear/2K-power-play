@@ -1095,6 +1095,7 @@ const TICK_MS = 1000 / 30;                 // snapshots 30 times a second (two 1
 const MATCH_MAX_MS = 2 * 60 * 60 * 1000;   // a game left running longer than any real one is stopped
 const OVER_LINGER_MS = 60 * 1000;          // after the final buzzer, the room keeps sending for a minute, then stops
 const READY_WAIT_MS = 30 * 1000;           // someone who never finishes loading doesn't hold up the tip-off for ever
+const AWAY_SECS = 60;                      // a player who touches nothing for this long in live play is away: the CPU takes over
 const SEAT_SIDES = new Set(['home', 'away']);
 
 export class Room extends DurableObject {
@@ -1248,6 +1249,10 @@ export class Room extends DurableObject {
       return;
     }
     this.sendAll(this.everyone(), msg);
+    for (const slot of mt.idle(AWAY_SECS)) {
+      const ws = this.players().find((p) => (this.att(p).slot | 0) === slot);
+      this.playerGone(slot, ws ? this.att(ws).user : '', 'IS AWAY');
+    }
     if (mt.result && this.ranked && !this.ranked.done) this.reportRanked(mt.result.homeWon ? 'home' : 'away', mt.result.score);
     if (mt.over && !this.overAt) this.overAt = now;
     if ((this.overAt && now - this.overAt > OVER_LINGER_MS) || now - this.startedAt > MATCH_MAX_MS) this.stopMatch();
@@ -1276,16 +1281,7 @@ export class Room extends DurableObject {
     if (role !== 'host' && role !== 'guest') return;            // a watcher leaving changes nothing for the players
     const { slot = 0, user = '' } = this.att(ws);
     if (this.match) {
-      // in the game: the CPU takes over their player and everyone else plays on
-      const mt = this.match;
-      mt.drop(slot);
-      // a ranked player who walks out of a game in progress forfeits it; one who leaves before the tip-off: no game
-      const rk = this.ranked;
-      if (rk && !rk.done && rk.sides[user] && !mt.over) {
-        const g = mt.game;
-        if (mt.started) this.reportRanked(rk.sides[user] === 'home' ? 'away' : 'home', `${g.home.score}-${g.away.score} F`);
-        else rk.done = true;
-      }
+      this.playerGone(slot, user, 'LEFT');
       if (!this.players().some((p) => p !== ws)) {
         // nobody left playing: stop, and let anyone watching go
         this.stopMatch();
@@ -1298,6 +1294,20 @@ export class Room extends DurableObject {
         peer.send(sys('peer-left', { slot }));
         if (role === 'host') peer.close(4002, 'host-left'); // in the lobby, the room ends when the host leaves
       } catch { /* already closed */ }
+    }
+  }
+
+  // In the game, a player left or went away: the CPU takes over their player and everyone else plays on
+  playerGone(slot, user, why) {
+    const mt = this.match;
+    if (!mt || !mt.remotes[slot]) return;
+    mt.drop(slot, why);
+    // a ranked player who walks out of (or abandons) a game in progress forfeits it; one who leaves before the tip-off: no game
+    const rk = this.ranked;
+    if (rk && !rk.done && rk.sides[user] && !mt.over) {
+      const g = mt.game;
+      if (mt.started) this.reportRanked(rk.sides[user] === 'home' ? 'away' : 'home', `${g.home.score}-${g.away.score} F`);
+      else rk.done = true;
     }
   }
 

@@ -217,8 +217,9 @@ Every player's browser, the host's included, sends its controls about 30 times a
 back, which it smooths and draws (a ball in someone's hands is placed from that screen's own animation).
 
 - If a player leaves, the CPU takes over their player and the game goes on for everyone else.
+  A player who touches nothing for 60 seconds of live play counts as away and is handled the same way.
 - Ranked results are reported to the ladder by the room itself, at the final buzzer, or as a forfeit against a
-  player who walks out of a game in progress. Browsers can no longer report results.
+  player who walks out of (or is away from) a game in progress. Browsers can no longer report results.
 - Spectators who join mid-game are sent the setup by the room and catch up straight away.
 
 Cost: a running game uses roughly 6 ms of server CPU per second and keeps its room's Durable Object awake for the
