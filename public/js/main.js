@@ -480,15 +480,16 @@ function awardPass(g, winner) {
   g.passAwarded = true;
   const big = (g.reel || []).filter((e) => e.teamObj && e.teamObj.isUser && e.score >= 6).length;
   let daily = { parts: [], coins: 0, newly: [] };
-  try { daily = Daily.check(g, winner === g.user); } catch { /* a challenge problem must not block the results */ }
+  const played = g.simmed ? Math.max(0, Math.min(1, 1 - (g.simmedLeft || 0))) : 1;   // a game simmed from the bench pays for the minutes played
+  if (played >= 0.5) try { daily = Daily.check(g, winner === g.user); } catch { /* a challenge problem must not block the results */ }   // a game mostly simmed does not tick off daily challenges
   if (session.kind === 'event' && g.opts.event) {
     const ev = Events.record(winner === g.user);
     daily = { ...daily, parts: [...daily.parts, ...ev.parts], coins: daily.coins + ev.coins };
     if (ev.unlocked) { Pass.unlock('ball', 'retro'); setTimeout(() => hud.toast('RETRO BALL UNLOCKED', 'Equip it in the Locker', 4), 3200); }
   }
   g.dailyDone = daily.newly;
-  const res = Pass.awardGame({ won: winner === g.user, pts: g.user.score, mode: session.kind, big, ranked: !!(online && online.ranked), extra: daily.parts, extraCoins: daily.coins });
-  const rows = res.parts.map(([k, v]) => `<li${/^(Daily|All 3)/.test(k) ? ' class="daily"' : ''}><span>${esc(k)}</span><b>+${v}</b></li>`).join('');
+  const res = Pass.awardGame({ won: winner === g.user, pts: g.user.score, mode: session.kind, big, ranked: !!(online && online.ranked), extra: daily.parts, extraCoins: daily.coins, played });
+  const rows = res.parts.map(([k, v]) => `<li${/^(Daily|All 3)/.test(k) ? ' class="daily"' : ''}><span>${esc(k)}</span><b>${v ? `+${v}` : ''}</b></li>`).join('');
   const lv = res.after.level, up = lv > res.before.level;
   g.passResult = res;
   return `<div class="xpcard" data-from="${res.before.frac}" data-to="${res.after.frac}" data-ups="${lv - res.before.level}">
@@ -2059,9 +2060,20 @@ $('#rkLadder').addEventListener('click', async () => {
   box.innerHTML = `<h4>Ranked ladder <small>${r.data.players} player${r.data.players === 1 ? '' : 's'}</small></h4><table class="lg"><tr><th>#</th><th>Player</th><th>Rating</th><th>W-L</th><th></th></tr>${r.data.top.map(row).join('') || '<tr><td colspan="5">Nobody has played ranked yet.</td></tr>'}${r.data.me.rank && r.data.me.rank > 50 ? row(r.data.me) : ''}</table>`;
   box.hidden = false;
 });
-async function reportRanked(o, hostWon, score) {
-  const r = await rkApi('/api/ranked/result', { code: o.room.code, hostWon, score });
-  if (r.status === 200 && r.data) hud.toast('RANKED', `${hostWon ? 'Win' : 'Loss'} · rating ${hostWon ? '+' : '−'}${r.data.delta}`, 4);
+// Both players report the result; it counts once the two reports agree, so ask again for a little while until it does
+async function reportRanked(o, hostWon, score, tries = 0, forfeit = false) {
+  if (o.rankedSent && tries === 0) return;
+  o.rankedSent = true;
+  const r = await rkApi('/api/ranked/result', { code: o.room.code, hostWon, score, forfeit });
+  if (r.status !== 200 || !r.data) return;
+  const won = (o.role === 'host') === hostWon;
+  if (r.data.pending) {
+    if (tries < 8 && !forfeit) setTimeout(() => reportRanked(o, hostWon, score, tries + 1), 4000);
+    else hud.toast('RANKED', 'Result sent · waiting for your opponent to confirm it', 4);
+    return;
+  }
+  if (r.data.void) { hud.toast('RANKED', 'The two results did not match, so this game does not count', 4); return; }
+  if (r.data.delta != null) hud.toast('RANKED', `${won ? 'Win' : 'Loss'} · rating ${won ? '+' : '−'}${r.data.delta}`, 4);
 }
 // Friends: watch a friend's online game
 function watchGame(code) { sfx.select(); closeOnline(); connectOnline(code, 'watch'); }
@@ -2281,7 +2293,7 @@ function startOnlineHost() {
   hookFx(game);
   attachAnnouncer(game); attachCrowd(game, arena); attachLowerThirds(game, { on: () => settings.lowerThirds !== false }); attachTrophies(game, (t, s) => { hud.toast(t, s, 4); sfx.levelUp(); });
   game.on((type, d) => { const e = packEvent(game, type, d); if (e) o.queue.push(e); });
-  if (o.ranked) game.on((type, d) => { if (type === 'gameOver') reportRanked(o, d.winner === game.home, `${game.home.score}-${game.away.score}`); });
+  if (o.ranked) game.on((type, d) => { if (type === 'gameOver') reportRanked(o, d.winner === (hostSide === 'away' ? game.away : game.home), `${game.home.score}-${game.away.score}`); });
   patchSfx(o.queue);
   setQuiet(false); stopMusic();
   game.state = 'intro'; // frozen until the guest has loaded
@@ -2298,7 +2310,7 @@ function startOnlineWatcher(m) {
   const o = online;
   endGameObjects();
   session = { kind: 'online', save: null };
-  o.home = m.home; o.away = m.away; o.q = m.q;
+  o.home = teamIdx(m.home, 0); o.away = teamIdx(m.away, o.home === 0 ? 1 : 0); o.q = [1, 2, 3, 5].includes(Number(m.q)) ? Number(m.q) : 2;
   const home = TEAMS[o.home], away = TEAMS[o.away];
   buildWorld(home, away);
   game = new Game(scene, arena, home, away, { difficulty: 'pro', quarterMinutes: o.q, userSide: 'away', playerLock: -1, versus: true, guest: true }, hud);
@@ -2318,7 +2330,7 @@ function startOnlineGuest(m) {
   const o = online;
   endGameObjects();
   session = { kind: 'online', save: null };
-  o.home = m.home; o.away = m.away; o.q = m.q;
+  o.home = teamIdx(m.home, 0); o.away = teamIdx(m.away, o.home === 0 ? 1 : 0); o.q = [1, 2, 3, 5].includes(Number(m.q)) ? Number(m.q) : 2;
   const home = TEAMS[o.home], away = TEAMS[o.away];
   buildWorld(home, away);
   const seat = (m.seats || []).find((x) => x[0] === o.slot);
@@ -2340,13 +2352,15 @@ function startOnlineGuest(m) {
   o.room.send({ k: 'ready' });
 }
 
+// A team number from the other side of the connection: only a real team is accepted (anything else would break the lobby)
+const teamIdx = (v, fallback) => (Number.isInteger(v) && v >= 0 && v < TEAMS.length ? v : fallback);
 function netMessage(o, m, slot = 0) {
   if (m.k === 'lobby' && o.role === 'guest' && !o.playing) {
-    o.home = m.home; o.away = m.away ?? o.away; o.q = m.q;
+    o.home = teamIdx(m.home, o.home ?? 0); o.away = teamIdx(m.away, o.away ?? 1); o.q = [1, 2, 3, 5].includes(Number(m.q)) ? Number(m.q) : 2;
     if (m.seats) { o.seats = {}; for (const [s, side, pos, name] of m.seats) o.seats[s] = { side, pos, name }; }
     renderLobby();
   } else if (m.k === 'pick' && o.role === 'host' && !o.playing) {
-    if (o.seats && o.seats[slot] && o.seats[slot].side === 'away' || !o.seats) { o.away = m.team; sendLobby(o); renderLobby(); }
+    if ((o.seats && o.seats[slot] && o.seats[slot].side === 'away' || !o.seats) && teamIdx(m.team, -1) >= 0) { o.away = m.team; sendLobby(o); renderLobby(); }
   } else if (m.k === 'hello' && o.role === 'host' && !o.playing) {
     if (!o.seats || !o.seats[slot]) seatGuest(o, slot);
     o.seats[slot].name = String(m.name || 'Friend').slice(0, 16);
@@ -2385,7 +2399,13 @@ function guestEvent(ev) {
     case 'scored': { const p = g.playerById(a[2]); if (p) hud.scored(g.teams[a[0]], a[1], p); break; }
     case 'timeout': hud.timeout(g, g.teams[a[0]]); break;
     case 'hideTimeout': hud.hideTimeout(); break;
-    case 'over': g.state = 'over'; hud.gameOver(g); break;
+    case 'over': {
+      g.state = 'over'; hud.gameOver(g);
+      // ranked: the guest reports the result too (it only counts when both reports agree)
+      const o = online;
+      if (o && o.ranked) { const hs = o.hostSide === 'away' ? g.away : g.home, os = hs === g.home ? g.away : g.home; reportRanked(o, hs.score > os.score, `${g.home.score}-${g.away.score}`); }
+      break;
+    }
     default: break;
   }
 }
@@ -2441,6 +2461,8 @@ function peerGone(o, lostConnection = false, slot = 1) {
     hud.toast(`${String(who).toUpperCase()} LEFT`, 'The CPU has taken over their player', 3);
   } else {
     hud.toast(lostConnection ? 'CONNECTION LOST' : 'HOST LEFT THE GAME', 'Returning to the menu…', 3);
+    // A ranked host who walks out of a game in progress forfeits it (the guest's report says so)
+    if (o.ranked && !lostConnection && game && game.state !== 'over' && game.state !== 'intro') reportRanked(o, false, `${game.home.score}-${game.away.score} F`, 0, true);   // host lost
     setTimeout(() => { if (online === o || !online) { quitToMenu(); openOnline(); onlineError(lostConnection ? 'Connection lost.' : 'The host left the game.'); } }, 2600);
   }
 }

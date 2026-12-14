@@ -133,7 +133,15 @@ export function gameXP(info, s = load()) {
   if (['career', 'season', 'draft', 'online', 'street', 'allstar', 'event'].includes(info.mode)) parts.push([info.ranked ? 'Ranked game' : 'Mode bonus', info.ranked ? 40 : 20]);
   const hl = Math.min(3, info.big || 0);
   if (hl) parts.push([`Highlight play${hl > 1 ? 's' : ''}`, hl * 15]);
-  if (info.won && s.day !== today()) parts.push(['First win of the day', 75]);
+  if (info.won && s.day !== today() && !(info.played < 0.5)) parts.push(['First win of the day', 75]);
+  // Simmed from the bench: only the part of the game that was really played counts (subbing out at the tip and simming
+  // the whole game is worth nothing)
+  if (info.played != null && info.played < 1) {
+    const k = Math.max(0, info.played);
+    for (const p of parts) p[1] = Math.round(p[1] * k);
+    for (let i = parts.length - 1; i >= 0; i--) if (!parts[i][1]) parts.splice(i, 1);
+    parts.push([`Simmed: ${Math.round(k * 100)}% of the game played`, 0]);
+  }
   for (const e of info.extra || []) parts.push(e);   // daily challenges finished in this game
   return parts;
 }
@@ -146,7 +154,7 @@ export function awardGame(info) {
   const before = levelOf(s.xp);
   const prevXp = s.xp;
   s.xp += xp; s.games = (s.games || 0) + 1;
-  if (info.won) s.day = today();
+  if (info.won && !(info.played < 0.5)) s.day = today();
   const coins = Math.round(xp / 10) + (info.extraCoins || 0);
   s.coins += coins;
   const after = levelOf(s.xp);

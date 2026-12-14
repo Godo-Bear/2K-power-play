@@ -542,6 +542,10 @@ export class Game {
     const prevTeam = this.possession;
     const wasReboundable = b.reboundable, wasPass = b.state === 'pass';
     b.state = 'held'; b.holder = p; b.shot = null; b.pass = null;
+    // Got it back while still finishing an earlier shot or dunk (a tip-in off his own miss, still hanging on the rim):
+    // that attempt is over, so he holds this ball instead of carrying on with the old move
+    if (p.released && (p.state === 'dunk' || p.state === 'layup' || p.state === 'shoot')) { p.state = 'idle'; p.faceTarget = null; }
+    if (p.state === 'steal') { p.state = 'idle'; p.stealTarget = null; p.faceTarget = null; }   // the poke worked and he has the ball: the lunge is over
     if (!silent && wasReboundable) p.chinT = 0.42;
     else if (!silent && wasPass) p.catchT = 0.16;
     b.lastTouch = p.team;
@@ -901,12 +905,13 @@ export class Game {
     b.holder = null;
     b.lastTouch = p.team;
     const checked = new Set(style === 'lob' ? this.other(p.team).players : []);
+    const lift = b.pos.clone();   // where the ball really is (in a dribble it can be down by his knees)
     {
       const ux = (target.pos.x - p.pos.x) / (d || 1), uz = (target.pos.z - p.pos.z) / (d || 1);
       const hY = style === 'lob' ? 0.98 : style === 'bounce' ? 0.55 : 0.66;
       b.pos.set(p.pos.x + ux * 0.42, p.y + p.data.height * hY, p.pos.z + uz * 0.42);
     }
-    b.pass = { from: p, to: target, t: 0, dur: (style === 'lob' ? Math.max(0.55, d / 10) : Math.max(0.25, d / (style === 'bounce' ? 13 : 15))) / (1 + p.perk.passSpeed), start: b.pos.clone(), arc: style === 'lob' ? 1.5 : 0.2 + d * 0.03, checked, style, bounced: false };
+    b.pass = { from: p, to: target, t: 0, dur: (style === 'lob' ? Math.max(0.55, d / 10) : Math.max(0.25, d / (style === 'bounce' ? 13 : 15))) / (1 + p.perk.passSpeed), start: b.pos.clone(), arc: style === 'lob' ? 1.5 : 0.2 + d * 0.03, checked, style, bounced: false, lift };
     p.state = 'idle';
     p.faceTarget = null;
     // Passing pose
@@ -959,6 +964,9 @@ export class Game {
   attemptSteal(p) {
     if (p.stealCooldown > 0 || p.airborne) return;
     p.stealCooldown = 0.9;
+    // Reaching again and again gets read: every swipe soon after the last one is less likely to work and more likely to be a foul
+    p.stealSpam = this.time - (p.lastStealAt ?? -99) < 2.6 ? (p.stealSpam || 0) + 1 : 0;
+    p.lastStealAt = this.time;
     p.state = 'steal'; p.actionT = 0;
     p.stealStyle = Math.random() < 0.5 ? 'poke' : 'swipe';
     const t = this.ball.holder;
@@ -982,6 +990,8 @@ export class Game {
     if ((h.stealImmuneT || 0) > 0) chance = 0; // can't strip a player mid-spin
     if (!p.team.human) chance *= this.diff.aiSteal * 0.7 * (1 + p.team.skill * 0.12);
     else chance += 0.1; // a person has to commit to the lunge and the result lands a beat later, so give it a real boost
+    const spam = Math.min(4, p.stealSpam || 0);
+    chance *= Math.pow(0.6, spam);
     if (Math.random() < chance) {
       const b = this.ball;
       b.state = 'loose'; b.holder = null;
@@ -997,7 +1007,7 @@ export class Game {
       this.arena.excitement = Math.min(1, this.arena.excitement + 0.4);
     } else {
       p.stumbleT = 0.3;
-      if (!this.opts.noFouls && d < 1.3 && Math.random() < (p.team.human ? 0.07 : 0.14)) this.nonShootingFoul(p, h, 'REACH-IN FOUL');
+      if (!this.opts.noFouls && d < 1.3 && Math.random() < (p.team.human ? 0.07 : 0.14) + spam * 0.1) this.nonShootingFoul(p, h, 'REACH-IN FOUL');
     }
   }
 
@@ -1249,6 +1259,7 @@ export class Game {
       }
     }
     this.simmed = true;
+    this.simmedLeft = left;   // how much of the game was simmed: the XP and coins are only for the part that was played
     for (const t of this.teams) t.meter.visible = false;
     this.state = 'over';
     this.ball.state = 'free'; this.ball.holder = null;
@@ -1417,10 +1428,14 @@ export class Game {
       p.team.meter.visible = false;
     }
     p.pumpT = 0.45;
+    // Fake after fake stops working: defenders who have just seen one stay down
+    p.pumpSpam = this.time - (p.lastPumpAt ?? -99) < 3 ? (p.pumpSpam || 0) + 1 : 0;
+    p.lastPumpAt = this.time;
+    const fresh = Math.pow(0.4, Math.min(4, p.pumpSpam));
     let bit = false;
     for (const q of this.other(p.team).players) {
-      if (hdist(q.pos, p.pos) > 3.2 || q.airborne || q.state !== 'idle') continue;
-      if (Math.random() < (q.team.human ? 0.3 : 0.6 * this.diff.aiDef * (1 - q.team.skill * 0.1))) {
+      if (hdist(q.pos, p.pos) > 3.2 || q.airborne || q.state !== 'idle' || q.stumbleT > 0) continue;
+      if (Math.random() < (q.team.human ? 0.3 : 0.6 * this.diff.aiDef * (1 - q.team.skill * 0.1)) * fresh) {
         q.jump(0.62, 0.55); q.stumbleT = 0.5; bit = true;
       }
     }
@@ -1458,6 +1473,10 @@ export class Game {
     else name = roll < 0.5 ? 'crossover' : 'behind';
     p.moveCd = 1.1;
     p.moveName = name; p.moveT = 0.5;
+    // Chaining move after move into the same defender: he reads them, so each one is less likely to drop him
+    p.moveSpam = this.time - (p.lastMoveAt ?? -99) < 2.6 ? (p.moveSpam || 0) + 1 : 0;
+    p.lastMoveAt = this.time;
+    const read = Math.pow(0.55, Math.min(4, p.moveSpam));
     let ankle = 0, bite = 0;
     if (name === 'stepback') {
       const away = def && d < 2.5 ? tmp2.set(p.pos.x - def.pos.x, 0, p.pos.z - def.pos.z).normalize() : tmp2.copy(toHoop).multiplyScalar(-1);
@@ -1473,6 +1492,7 @@ export class Game {
       if (name === 'spin') { p.spinT = 0.45; p.spinDir = p.crossSide; p.stealImmuneT = 0.65; }
       ankle = (name === 'spin' ? 0.24 : 0.18) + (p.r.handle - (def ? def.r.def : 70)) / 220 + p.perk.handle;
     }
+    ankle *= read; bite *= read;
     if (def && d < 1.9 && !def.airborne) {
       if (Math.random() < ankle) {
         def.stumbleT = 1.0; def.fallen = true;
@@ -2125,6 +2145,7 @@ export class Game {
     if (b.ignoreT <= 0) b.ignore = null;
     if (b.state === 'held' && b.holder) {
       const p = b.holder;
+      const prev = (this.prevBallPos || (this.prevBallPos = v3())).copy(b.pos);   // where it was: a fresh catch eases in from here
       b.spin = 0;
       const H = p.ballHold;
       let hold = 'drib';   // which hold has it this frame
@@ -2140,6 +2161,12 @@ export class Game {
         // remember where the hands have it (in his own space), so the first dribble starts from there
         const c = Math.cos(p.facing), s = Math.sin(p.facing);
         p.holdFrom = { x: H.x * c - H.z * s, y: H.y, z: H.x * s + H.z * c, t: this.time, fresh: true };
+      } else if ((p.airborne || (p.catchT || 0) > 0 || (p.chinT || 0) > 0) && p.state === 'idle' && !(p.moveT > 0)) {
+        // Taken in the air (a rebound, a lob), or the frame it is caught before the model's hands have it: up in front of
+        // his chest, never dribbled in mid-air or bounced once on the floor on the way in
+        const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
+        b.pos.set(p.pos.x + fwd.x * 0.3, p.y + p.data.height * 0.78, p.pos.z + fwd.z * 0.3);
+        hold = 'air';
       } else if (p.state === 'shoot' || p.state === 'layup' || p.state === 'ft') {
         const u = Math.min(1, p.actionT / 0.3);
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
@@ -2158,7 +2185,7 @@ export class Game {
           b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c);
           if (mb.bounce) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
           p.mvCarry = true; b.lastCos = 1; p.holdFrom = null;
-          settleHold(p, b.pos, 'move', dt, this.ballFrame, BALL_R);
+          settleHold(p, b.pos, 'move', dt, this.ballFrame, BALL_R, prev);
           return;
         }
         if (p.mvCarry) { p.mvCarry = false; b.dribblePhase = Math.round(b.dribblePhase / Math.PI) * Math.PI; }   // back into the rhythm from the top of a bounce
@@ -2193,7 +2220,7 @@ export class Game {
           } else p.holdFrom = null;
         }
       }
-      settleHold(p, b.pos, hold, dt, this.ballFrame, BALL_R);
+      settleHold(p, b.pos, hold, dt, this.ballFrame, BALL_R, prev);
       return;
     }
     if (b.state === 'pass') {
@@ -2201,7 +2228,9 @@ export class Game {
       ps.t += dt / ps.dur;
       const target = ps.to;
       const lob = ps.style === 'lob';
-      const end = tmp.set(target.pos.x, (lob ? target.data.height * 1.25 : 1.3) + target.y, target.pos.z);
+      // into his hands, out in front of him toward the passer (not into the middle of his chest)
+      const fx = ps.start.x - target.pos.x, fz = ps.start.z - target.pos.z, fl = Math.hypot(fx, fz) || 1;
+      const end = tmp.set(target.pos.x + (fx / fl) * 0.38, (lob ? target.data.height * 1.25 : 1.3) + target.y, target.pos.z + (fz / fl) * 0.38);
       const u = Math.min(1, ps.t);
       b.pos.lerpVectors(ps.start, end, u);
       if (ps.style === 'bounce') {
@@ -2210,6 +2239,12 @@ export class Game {
         b.pos.y = BALL_R + (b.pos.y - BALL_R) * Math.pow(f, 0.75);
         if (u >= 0.6 && !ps.bounced) { ps.bounced = true; sfx.dribble(0.7); }
       } else b.pos.y += Math.sin(u * Math.PI) * ps.arc;
+      // The first moment of the pass: the ball comes up from wherever he had it into the throw, instead of jumping there
+      if (ps.lift) {
+        const k = (ps.t * ps.dur) / 0.09;
+        if (k >= 1) ps.lift = null;
+        else b.pos.lerp(ps.lift, 1 - k * k * (3 - 2 * k));
+      }
       // Alley-oop: the receiver goes up to meet the lob
       if (lob && u > 0.5 && !target.airborne && target.state === 'idle') target.jump(0.8, 1.05);
       b.spin = 6;

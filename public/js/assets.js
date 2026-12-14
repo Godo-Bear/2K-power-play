@@ -678,11 +678,12 @@ export function applyCustomPlayer(player) {
 const SHOT = { set: 1.72, release: 1.75, followRate: 1.4 };
 const DRIB = { top: 0.57, bounces: 3 };
 const _oq = new THREE.Quaternion(), _ov = new THREE.Vector3(), _ov2 = new THREE.Vector3();
-function applyOverlay(o, t, w, armsOnly) {
+function applyOverlay(o, t, w, armsOnly, bodyW = 1) {
   for (const c of o.ch) {
-    if (armsOnly && !c.arm) continue;
+    const k = c.arm ? w : armsOnly ? 0 : w * bodyW;   // bodyW: how much of the clip's body (not its arms) is used
+    if (k <= 0) continue;
     _oq.fromArray(c.it.evaluate(t));
-    c.bone.quaternion.slerp(_oq, w);
+    c.bone.quaternion.slerp(_oq, k);
   }
 }
 // Plays the overlays that fit what the player is doing; returns true when they own the arms this frame
@@ -720,8 +721,9 @@ function updateOverlays(player, dt, state, speed, ctx) {
   // stretched over however long this jump lasts, so the reach peaks at the top of the jump
   if (O.jump) {
     const o = O.jump;
-    const jumping = state === 'jump' && player.jumpT >= 0 && player.jumpDur > 0;
-    o.w += ((jumping ? 1 : 0) - o.w) * Math.min(1, dt * (jumping ? 18 : 8));
+    const jumping = state === 'jump' && player.jumpT >= 0 && player.jumpDur > 0 && !(ctx.hasBall && !ctx.move);   // with the ball in the air his hands stay on it
+    // a ball caught in the air (an alley-oop, a rebound) takes the arms from it at once, so the hands go straight to the ball
+    o.w += ((jumping ? 1 : 0) - o.w) * Math.min(1, dt * (jumping ? 18 : ctx.hasBall ? 40 : 8));
     if (o.w < 0.005) o.w = 0;
     else {
       // The highest reach (JUMP.reach) lands on the top of the jump. Arms only: the captured jump curls its back at the top
@@ -744,6 +746,9 @@ function updateOverlays(player, dt, state, speed, ctx) {
     if (!o || name === 'run' || name === 'jump') continue;   // handled above
     const want = name === 'jumpshot' ? shooting || pumping : dribbling && name === dk;
     o.w += ((want ? 1 : 0) - o.w) * Math.min(1, dt * (want ? 14 : 9));
+    // The dribble's crouched body standing still, the procedural upright body on the move: blended, never switched in one
+    // frame (that lifted the dribbling hand, and the ball under it, half a metre at once)
+    if (name !== 'jumpshot') o.bw = (o.bw ?? 1) + ((speed > 0.6 ? 0 : 1) - (o.bw ?? 1)) * Math.min(1, dt * 7);
     if (o.w < 0.005) { o.w = 0; continue; }
     if (name === 'jumpshot' && pumping) {
       // Pump fake: the real shot motion up toward the set point and straight back down
@@ -762,7 +767,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
       // The hand follows the ball: at the top of every bounce the clip is at a hand-at-the-top frame
       const per = o.dur / DRIB.bounces;
       const ph = (((ctx.dribblePhase || 0) % Math.PI) + Math.PI) % Math.PI;
-      applyOverlay(o, (DRIB.top + (ph / Math.PI) * per) % o.dur, o.w, speed > 0.6);   // moving: arms only, the legs and lean stay procedural
+      applyOverlay(o, (DRIB.top + (ph / Math.PI) * per) % o.dur, o.w, false, o.bw ?? 1);   // moving: arms only, the legs and lean stay procedural
     }
   }
   if (shooting || dribbling || pumping) res.arms = true;
@@ -798,7 +803,8 @@ function recordBallHold(player, ctx, state) {
     player.ballHold = { kind: 'finish', both, x: k.x - r0.x, y: k.y + (both ? 0.02 : 0.1) - r0.y, z: k.z - r0.z };
     return;
   }
-  if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0) && !ctx.airborne && !(O && O.jumpshot && O.jumpshot.w > 0.6)) {
+  if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0 || (ctx.airborne && state === 'jump' && !ctx.move)) && state !== 'shoot' && state !== 'ft' && !(ctx.passT > 0)
+    && !(O && O.jumpshot && O.jumpshot.w > 0.6)) {
     h.updateMatrix(); h.matrixWorld.multiplyMatrices(player.root.matrixWorld, h.matrix);
     const [kr, kl] = player.knuckles, top = h.children[0] || h;
     refreshDown(top, kr); refreshDown(top, kl);
@@ -824,14 +830,17 @@ function recordBallHold(player, ctx, state) {
 // taking it, the dribbling hand letting go): instead of jumping to the new hold it eases in from where it was, carrying on
 // the way it was moving. Worked in his own space, so it travels with him. Used by the game and the Move Guide: pos is where
 // the hold has put the ball (moved while easing), frame counts the caller's ball updates, R is the ball's radius.
-export function settleHold(p, pos, hold, dt, frame, R) {
+export function settleHold(p, pos, hold, dt, frame, R, prev = null) {
   const c = Math.cos(p.facing), s = Math.sin(p.facing);
   const dx = pos.x - p.pos.x, dz = pos.z - p.pos.z;
   const x = dx * c - dz * s, y = pos.y - p.y, z = dx * s + dz * c;   // where this hold has it
   const last = p.bl && p.bl.f === frame - 1 ? p.bl : null;   // where he had it a frame ago
   const bouncing = (h) => h === 'drib' || h === 'drib0' || h === 'move';
-  if (hold === 'move') p.ease = null;   // a dribble move carries the ball on its own path
-  else if (last && last.hold !== hold) {
+  if (hold === 'move' && last && (last.hold === 'move' || bouncing(last.hold))) {
+    // a dribble move carries the ball on its own path, straight on from the dribble (an ease begun out of a two-hand hold,
+    // a spin straight from a catch, runs on to its end)
+    if (last.hold !== 'move') p.ease = null;
+  } else if (last && last.hold !== hold) {
     // The offset keeps its own speed: off the bounce into his hands that is all the ball's; between two holds (or two
     // dribbles) the new one is taken to move as the old one did. Measured against where the new hold was a frame ago,
     // so the ball carries straight on instead of stalling for a frame
@@ -844,6 +853,12 @@ export function settleHold(p, pos, hold, dt, frame, R) {
       if (v > 6) { vx *= 6 / v; vy *= 6 / v; vz *= 6 / v; }
       p.ease = { ox, oy, oz, vx, vy, vz, t: 0, dur: Math.min(0.15, 0.06 + d * 0.1) };
     } else p.ease = null;
+  } else if (!last && prev) {
+    // The first frame in his hands (a catch, a rebound, a steal): the ball comes in from where it was instead of jumping there
+    const px = prev.x - p.pos.x, pz = prev.z - p.pos.z;
+    const ox = px * c - pz * s - x, oy = prev.y - p.y - y, oz = px * s + pz * c - z;
+    const d = Math.hypot(ox, oy, oz);
+    p.ease = d > 0.02 && d < 1.8 ? { ox, oy, oz, vx: 0, vy: 0, vz: 0, t: 0, dur: Math.min(0.15, 0.06 + d * 0.1) } : null;
   }
   let fx = x, fy = y, fz = z;
   const E = p.ease;
@@ -1377,6 +1392,9 @@ function choosePose(p, state, ctx) {
     const d = _nv([wx * c - wz * sn, Math.max(-0.5, Math.min(0.8, wy / Math.max(0.6, Math.hypot(wx, wz)))), wx * sn + wz * c]);
     const hand = (sd) => L_(_nv([d[0] * 0.8 + sd * 0.3, d[1] - 0.15, Math.max(0.3, d[2]) * 0.8]), _nv([d[0] - sd * 0.12, d[1] + 0.1, Math.max(0.35, d[2])]));
     out.aL = hand(1); out.aR = hand(-1); out.rateA = 14;
+  } else if (ctx.hasBall && ctx.airborne && state === 'jump' && !ctx.move) {
+    // The ball taken in the air (a rebound, a lob): held high in both hands until he lands
+    out.aL = L_([0.32, 0.72, 0.6], [-0.42, 0.62, 0.66]); out.aR = L_([-0.32, 0.72, 0.6], [0.42, 0.62, 0.66]); out.rateA = 26;
   } else if (ctx.hasBall && (ctx.chinT || 0) > 0 && !ctx.airborne) {
     // A rebound: the ball tucked under the chin, elbows out, a wide base
     out.aL = CHIN.aL; out.aR = CHIN.aR; out.rateA = 22;
@@ -1723,7 +1741,51 @@ export function updateCustomPlayer(player, dt, state, speed, ctx = {}) {
   player.fixY = (player.fixY || 0) + (fixTarget - (player.fixY || 0)) * Math.min(1, dt * (falling ? 90 : ctx.grounded ? 30 : 16));
   h.position.y = (player.bobY || 0) - player.fixY + visY;
   if (player.shoes && player.shoes.length) orientShoes(player, true);
+  // Both hands on the ball: in a two-hand hold the forearms close on it so the palms meet the ball. The keyframed arms
+  // alone could leave the hands half a metre apart (more on an alley-oop) with the ball floating between them.
+  const grip = !ovArms && player.knuckles && b.laL && b.laR && twoHandHold(state, ctx) ? 1 : 0;
+  player.gripW = ovArms ? 0 : (player.gripW || 0) + (grip - (player.gripW || 0)) * Math.min(1, dt * (state === 'dunk' ? 50 : 24));   // a dunk is quick: the hands close at once
+  if (player.gripW > 0.01 && player.knuckles) gripBall(player, player.gripW, h.children[0] || h);
   if (player.knuckles) recordBallHold(player, ctx, state);
+}
+
+// Is he holding the ball in both hands this frame (a two-hand dunk, the gather of a finish, a rebound, a catch)?
+function twoHandHold(state, ctx) {
+  if (!ctx.hasBall || ((state === 'dunk' || state === 'layup') && ctx.released)) return false;
+  const t = ctx.actionT || 0;
+  if (state === 'dunk') return (ctx.style === 'twohand' || ctx.style === 'alley') && t < 0.38;
+  if (state === 'layup') return t < (ctx.style === 'floater' ? 0.22 : 0.13);
+  if (state === 'shoot' || state === 'ft' || ctx.passT > 0 || ctx.move) return false;
+  if (ctx.stumble && !((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0)) return false;
+  return (ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0 || !!ctx.airborne;
+}
+// Close the hands on the ball: each forearm turns about the elbow so its knuckles sit on its own side of the ball,
+// GRIP apart (the ball's width plus the fingers), around the point between where the pose put the two hands
+const GRIP = 0.32;
+const _gR = new THREE.Vector3(), _gL = new THREE.Vector3(), _gC = new THREE.Vector3(), _gE = new THREE.Vector3(), _gA = new THREE.Vector3(), _gT = new THREE.Vector3();
+const _gQ = new THREE.Quaternion(), _gI = new THREE.Quaternion();
+function gripBall(player, w, top) {
+  const b = player.bones, [kr, kl] = player.knuckles;
+  for (let it = 0; it < 2; it++) {
+    refreshDown(top, kr); refreshDown(top, kl);
+    _gR.setFromMatrixPosition(kr.matrixWorld); _gL.setFromMatrixPosition(kl.matrixWorld);
+    const gap = _gR.distanceTo(_gL);
+    if (Math.abs(gap - GRIP) < 0.02) return;
+    _gC.addVectors(_gR, _gL).multiplyScalar(0.5);
+    for (const [lower, K, knuckle] of [[b.laR, _gR, kr], [b.laL, _gL, kl]]) {
+      refreshDown(top, lower);
+      _gE.setFromMatrixPosition(lower.matrixWorld);                     // the elbow
+      _gT.subVectors(K, _gC);
+      if (_gT.lengthSq() < 1e-8) _gT.subVectors(_gE, _gC);
+      _gT.normalize().multiplyScalar(GRIP / 2).add(_gC);                // where this hand should be
+      _gA.subVectors(K, _gE).normalize();
+      _gT.sub(_gE).normalize();
+      _gQ.setFromUnitVectors(_gA, _gT);
+      if (w < 1) _gQ.slerp(_gI.identity(), 1 - w);
+      rotateWorld(lower, _gQ);
+      refreshDown(lower, knuckle);
+    }
+  }
 }
 
 const _gv = { a: new THREE.Vector3(), b: new THREE.Vector3() };

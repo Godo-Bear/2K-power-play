@@ -32,6 +32,8 @@ const ONLINE_MS = 150 * 1000;                   // seen in the last 2.5 minutes 
 const RESERVED_NAMES = /^(root|system|support|staff|moderator|mod|owner|official|server|operator|webmaster|null|undefined|cpu|referee)\d*$|^admin/;
 // Per-network limits against scripted sign-up and password-guessing floods. They sit well above what a classroom of
 // friends signing in together would ever do. Another reserved object ("~rl", also the User class) keeps the counters.
+const RANKED_MIN_MS = 3 * 60 * 1000;            // no ranked game is over sooner than this (4 quarters of at least a minute, plus breaks)
+const RANKED_LONE_MS = 60 * 60 * 1000;          // one player's report stands alone after this long (the other never reported)
 const RL_ID = '~rl';
 const RL_REGISTER = { limit: 40, windowMs: 60 * 60 * 1000 };
 const RL_LOGIN = { limit: 150, windowMs: 10 * 60 * 1000 };
@@ -345,22 +347,65 @@ export class User extends DurableObject {
     return true;
   }
   async rankedEntry(name) { return (await this.ctx.storage.get(`lad:${name}`)) || { rating: 1000, w: 0, l: 0, streak: 0, games: 0 }; }
-  async rankedResult(code, reporter, hostWon, score) {
+  // A result counts only when both players report the same winner. Either side alone could otherwise claim a win the
+  // moment a match starts (or after quitting it). Reports that disagree void the match; a report left alone (the other
+  // player dropped out without reporting) is settled after RANKED_LONE_MS, longer than any game takes.
+  async rankedResult(code, reporter, hostWon, score, forfeit = false) {
+    await this.rankedSettle();
     const m = await this.ctx.storage.get(`rm:${code}`);
-    if (!m || m.done) return { error: m ? 'already-recorded' : 'no-match' };
+    if (!m) return { error: 'no-match' };
     if (reporter !== m.host && reporter !== m.guest) return { error: 'not-in-match' };
-    m.done = true; m.hostWon = !!hostWon; m.score = String(score || '').slice(0, 12); m.endAt = Date.now();
-    await this.ctx.storage.put(`rm:${code}`, m);
+    if (m.done) return m.void ? { ok: true, void: true } : { ok: true, delta: m.delta, winner: m.winner, loser: m.loser };
+    const now = Date.now();
+    // a forfeit (the other player walked out) can come at any time; it still stands alone only after RANKED_LONE_MS
+    if (now - m.at < RANKED_MIN_MS && !forfeit) return { error: 'too-soon' };
+    const side = reporter === m.host ? 'host' : 'guest', otherSide = side === 'host' ? 'guest' : 'host';
+    m.rep = m.rep || {};
+    if (!m.rep[side]) m.rep[side] = { hostWon: !!hostWon, score: String(score || '').slice(0, 12), at: now };
+    const mineRep = m.rep[side], other = m.rep[otherSide];
+    if (!other) {
+      await this.ctx.storage.put(`rm:${code}`, m);
+      const pend = ((await this.ctx.storage.get('rpend')) || []).filter((c) => c !== code);
+      pend.push(code);
+      await this.ctx.storage.put('rpend', pend.slice(-500));
+      return { ok: true, pending: true };
+    }
+    if (other.hostWon !== mineRep.hostWon) {
+      m.done = true; m.void = true; m.endAt = now;
+      await this.ctx.storage.put(`rm:${code}`, m);
+      return { ok: true, void: true };
+    }
+    return this.rankedApply(code, m, mineRep.hostWon, mineRep.score);
+  }
+  async rankedApply(code, m, hostWon, score) {
+    m.done = true; m.hostWon = !!hostWon; m.score = score; m.endAt = Date.now();
     const winner = hostWon ? m.host : m.guest, loser = hostWon ? m.guest : m.host;
     const W = await this.rankedEntry(winner), L = await this.rankedEntry(loser);
     const exp = 1 / (1 + Math.pow(10, (L.rating - W.rating) / 400));
     const delta = Math.round(32 * (1 - exp));
     W.rating += delta; W.w++; W.games++; W.streak = Math.max(1, W.streak + 1); W.last = Date.now();
     L.rating = Math.max(100, L.rating - delta); L.l++; L.games++; L.streak = Math.min(-1, L.streak - 1); L.last = Date.now();
-    await this.ctx.storage.put({ [`lad:${winner}`]: W, [`lad:${loser}`]: L });
+    m.delta = delta; m.winner = winner; m.loser = loser;
+    await this.ctx.storage.put({ [`lad:${winner}`]: W, [`lad:${loser}`]: L, [`rm:${code}`]: m });
     return { ok: true, delta, winner, loser };
   }
+  // Matches with only one report: once the other player has had far longer than a game to report, the lone report stands
+  async rankedSettle() {
+    const pend = (await this.ctx.storage.get('rpend')) || [];
+    if (!pend.length) return;
+    const now = Date.now(), keep = [];
+    for (const code of pend) {
+      const m = await this.ctx.storage.get(`rm:${code}`);
+      if (!m || m.done) continue;
+      const rep = m.rep && (m.rep.host || m.rep.guest);
+      if (!rep) continue;
+      if (now - rep.at < RANKED_LONE_MS) { keep.push(code); continue; }
+      await this.rankedApply(code, m, rep.hostWon, rep.score);
+    }
+    if (keep.length !== pend.length) await this.ctx.storage.put('rpend', keep);
+  }
   async rankedLadder(name) {
+    await this.rankedSettle();
     const all = await this.ctx.storage.list({ prefix: 'lad:' });
     const rows = [...all].map(([k, v]) => ({ name: k.slice(4), ...v })).sort((a, b) => b.rating - a.rating || b.w - a.w);
     const top = rows.slice(0, 50).map((r, i) => ({ rank: i + 1, ...r }));
@@ -891,7 +936,7 @@ async function handleRanked(request, env, path) {
     const body = (await readJson(request, 400)) || {};
     const code = typeof body.code === 'string' && /^[A-Z0-9]{4,8}$/.test(body.code) ? body.code : null;
     if (!code) return json({ error: 'bad' }, 400);
-    const r = await admin.rankedResult(code, me, !!body.hostWon, body.score);
+    const r = await admin.rankedResult(code, me, !!body.hostWon, body.score, body.forfeit === true);
     return r.error ? json(r, 400) : json(r);
   }
   return json({ error: 'not-found' }, 404);
