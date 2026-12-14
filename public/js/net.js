@@ -1,6 +1,6 @@
-// Online play. The HOST's browser runs the real match; the GUEST sends inputs and
-// receives snapshots of the game state ~30 times a second, which it smooths and draws.
-// A small relay on the Cloudflare Worker (src/worker.js) passes messages between the two.
+// Online play. The match runs on the server (the room's Durable Object in src/worker.js, using
+// src/sim/server-game.js): every player sends inputs and receives snapshots of the game state ~30 times a
+// second, which it smooths and draws. Before the game the room relays the lobby between the players.
 import { auth } from './auth.js';
 
 const BTN = ['shoot', 'pass', 'move', 'switch', 'sprint', 'timeout', 'pause', 'flair'];
@@ -17,6 +17,7 @@ const ERRORS = {
   'not-found': "No room with that code. Check the code, and make sure your friend's room is still open.",
   full: 'That room is full.',
   'code-taken': 'That code is in use. Try again.',
+  started: 'That game has already started.',
   'bad-role': 'Could not join the room.',
 };
 
@@ -59,7 +60,7 @@ export class Room {
   close() { this.closed = true; try { this.ws.close(1000); } catch { /* ignore */ } }
 }
 
-// ---------- Remote player's controller (lives on the host) ----------
+// ---------- A player's controller as the server sees it (built from their messages) ----------
 export function makeRemoteInput() {
   const inp = {
     moveX: 0, moveY: 0, sprint: false,
@@ -68,7 +69,14 @@ export function makeRemoteInput() {
     released: Object.fromEntries(BTN.map((b) => [b, false])),
     _held: 0, _tap: 0,
     // A message from the guest: stick position, buttons held, and buttons tapped since the last message
-    receive(m) { inp.moveX = m.x || 0; inp.moveY = m.y || 0; inp._held = m.h | 0; inp._tap |= m.t | 0; },
+    // (from a browser the server can't trust: the stick is kept to a real stick's range, anything else counts as centred)
+    receive(m) {
+      let x = Number(m.x), y = Number(m.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) { x = 0; y = 0; }
+      const l = Math.hypot(x, y);
+      if (l > 1) { x /= l; y /= l; }
+      inp.moveX = x; inp.moveY = y; inp._held = m.h | 0; inp._tap |= m.t | 0;
+    },
     // Call once per host frame, before the game update
     tick() {
       BTN.forEach((b, i) => {
@@ -85,7 +93,7 @@ export function makeRemoteInput() {
   return inp;
 }
 
-// Guest: pack the local input for sending
+// Player: pack the local input for sending
 export function makeInputSender(input) {
   let tap = 0;
   return {
@@ -159,7 +167,7 @@ export function snapshot(g, withStats) {
   return s;
 }
 
-// Guest: take a snapshot from the host and set targets to glide toward
+// Player: take a snapshot from the server and set targets to glide toward
 export function applySnapshot(g, s, mySlot = 1) {
   const now = performance.now();
   s.p.forEach((a, i) => {
@@ -180,7 +188,10 @@ export function applySnapshot(g, s, mySlot = 1) {
     const f = a[9];
     if (!p.net) p.pos.set(a[1], 0, a[2]);
     p.net = { x: a[1], z: a[2], vx: a[5], vz: a[6], facing: a[4], t: now };
-    p.y = a[3]; p.vel.set(a[5], 0, a[6]); p.state = a[7]; p.actionT = a[8];
+    p.y = a[3]; p.vel.set(a[5], 0, a[6]);
+    // the move's clock runs on here between snapshots (smooth shots and finishes); it is set again when it drifts
+    if (p.state !== a[7] || Math.abs(p.actionT - a[8]) > 0.1) p.actionT = a[8];
+    p.state = a[7];
     p.released = !!(f & 1); p.jumpT = f & 2 ? 0.01 : -1; p.onFire = !!(f & 4); p.sprinting = !!(f & 8);
     // a stumble or a fall plays out here from the moment it starts (the guest's own clock runs it down)
     if (f & 16) { if (!p.netStum) { p.fallen = !!(f & 256); p.stumbleT = p.fallen ? 1.0 : 0.5; } } else { p.stumbleT = 0; p.fallen = false; }
@@ -239,9 +250,14 @@ export function guestFrame(g, dt) {
     df = Math.atan2(Math.sin(df), Math.cos(df));
     p.facing += df * Math.min(1, dt * 14);
     if (p.stumbleT > 0) p.stumbleT = Math.max(0, p.stumbleT - dt);
+    if (p.state !== 'idle') p.actionT += dt;
   }
   const b = g.ball, n = b.net;
-  if (n) {
+  if (b.state === 'held' && b.holder) {
+    // In someone's hands: placed from this screen's own animation (the dribble, the grip, the shot), the way the
+    // game places it offline; the server has no animated bodies, so its spot for a held ball is only a stand-in
+    g.updateBall(dt);
+  } else if (n) {
     const moving = b.state !== 'held';
     const age = moving ? Math.min(0.1, (now - n.t) / 1000) : 0;
     const tx = n.x + n.vx * age, ty = n.y + n.vy * age, tz = n.z + n.vz * age;

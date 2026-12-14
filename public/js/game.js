@@ -1784,8 +1784,8 @@ export class Game {
         stumbleT: p.stumbleT || 0, fallen: !!p.fallen,
         pumpT: p.pumpT || 0, postT: p.postT || 0, boxT: p.boxT || 0, bumpT: p.bumpT || 0, bumpX: p.bumpX || 0, bumpZ: p.bumpZ || 0, bumpAmt: p.bumpAmt || 0, andOneT: p.andOneT || 0,
         passT: p.passT || 0, passStyle: p.passStyle, passLocal: p.passLocal, actionT: p.actionT, stealStyle: p.stealStyle,
-        // motion-captured jump shot and dribble (not during replays or on an online guest, where the ball is not simulated here)
-        overlays: !this.guest && !this.replay && !this.replayActors, dribblePhase: hasBall ? this.ball.dribblePhase : null, meterIdeal: METER_TIME * METER_TARGET,
+        // motion-captured jump shot and dribble (not during replays; online, each player's screen places the held ball itself)
+        overlays: !this.replay && !this.replayActors, dribblePhase: hasBall ? this.ball.dribblePhase : null, meterIdeal: METER_TIME * METER_TARGET,
         // body language: where to look, who has the ball, a dead ball, how tired he is
         hoop: this.hoopOf(p.team), holderPos: this.ball.holder && this.ball.holder !== p ? this.ball.holder.pos : null,
         catching: this.ball.state === 'pass' && this.ball.pass && this.ball.pass.to === p && (1 - this.ball.pass.t) * this.ball.pass.dur < 0.42 ? this.ball.pos : null,
@@ -2213,7 +2213,7 @@ export class Game {
         if (mb) {
           const c = Math.cos(p.facing), s = Math.sin(p.facing);
           b.pos.set(p.pos.x + mb.x * c + mb.z * s, p.y + mb.y, p.pos.z - mb.x * s + mb.z * c);
-          if (mb.bounce) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
+          if (mb.bounce && !this.serverSim) sfx.dribble(p.team.isUser ? 0.9 : 0.45);
           p.mvCarry = true; b.lastCos = 1; p.holdFrom = null;
           settleHold(p, b.pos, 'move', dt, this.ballFrame, BALL_R, prev);
           return;
@@ -2228,7 +2228,7 @@ export class Game {
         const c = Math.cos(b.dribblePhase);
         if (Math.sign(c) !== Math.sign(b.lastCos) && c < b.lastCos) { /* top */ }
         const bounce = Math.abs(c);
-        if (bounce < 0.12 && b.lastCos >= 0.12) sfx.dribble(p.team.isUser ? 0.8 : 0.4);
+        if (bounce < 0.12 && b.lastCos >= 0.12 && !this.serverSim) sfx.dribble(p.team.isUser ? 0.8 : 0.4);   // online: each screen makes its own bounce sound
         b.lastCos = bounce;
         const side = ballSideOf(p);
         const off = tmp.set(0.3 * side, 0, 0.32).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.facing);

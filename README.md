@@ -118,8 +118,8 @@ npx wrangler dev
 `wrangler.jsonc` does two things:
 
 - serves the `public/` folder (the game) as static assets
-- runs `src/worker.js`, which hosts the **online rooms**: each room code is a Durable Object that relays
-  WebSocket messages between the two players. This works on the Workers free plan.
+- runs `src/worker.js`, which hosts the **online rooms**: each room code is a Durable Object. In the lobby it relays
+  WebSocket messages between the players; once the game starts it runs the match itself (see below).
 - also in `src/worker.js`: **accounts**. The game opens on a login screen until you sign in. Each username is a
   Durable Object (`User`) holding a salted PBKDF2 password hash and your sign-in sessions (30 days, up to 8 devices).
   After 5 wrong passwords an account locks for 5 minutes. Online rooms require a valid login.
@@ -210,8 +210,19 @@ The panel needs the game's server, so it does not work on a plain static file se
 
 ### How online play works
 
-The host's browser runs the match. The guest's browser sends its controls about 30 times a second and
-receives the game state back, which it smooths and draws. Nothing is stored on the server.
+The match runs on the server, so nobody can cheat by changing their own copy of the game (not even the one who
+made the room). When the host presses Start, the room's Durable Object builds the game from the same code the
+browser uses (`public/js/game.js`, bundled for the server through `src/sim/`) and plays it 60 steps a second.
+Every player's browser, the host's included, sends its controls about 30 times a second and receives the game state
+back, which it smooths and draws (a ball in someone's hands is placed from that screen's own animation).
+
+- If a player leaves, the CPU takes over their player and the game goes on for everyone else.
+- Ranked results are reported to the ladder by the room itself, at the final buzzer, or as a forfeit against a
+  player who walks out of a game in progress. Browsers can no longer report results.
+- Spectators who join mid-game are sent the setup by the room and catch up straight away.
+
+Cost: a running game uses roughly 6 ms of server CPU per second and keeps its room's Durable Object awake for the
+length of the game. Check Durable Object limits and pricing for your plan in the Cloudflare docs.
 
 ## Adding your own 3D models and textures
 
@@ -247,7 +258,8 @@ public/
   js/input.js, audio.js     remappable controls and synthesized sound
   assets/                   your uploaded models and textures
   vendor/three/             Three.js (MIT)
-src/worker.js               Cloudflare Worker: static site, accounts and the online room relay
+src/worker.js               Cloudflare Worker: static site, accounts, online rooms (lobby relay, then the server-run match)
+src/sim/                    the game modules set up to run on the server (a stand-in page, and "three" for the bundle)
 ```
 
 ## 3D model credits

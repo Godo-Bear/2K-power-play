@@ -1,8 +1,8 @@
 // Cloudflare Worker for 2K Power Play.
 // - Serves the game (static files in /public)
 // - Accounts: /api/register, /api/login, /api/logout, /api/me (one Durable Object per username)
-// - Hosts online rooms: /api/room/<CODE>?role=host|guest&token=... is a WebSocket that relays
-//   messages between the two players in that room (one Durable Object per room code). Needs a login.
+// - Hosts online rooms: /api/room/<CODE>?role=host|guest|watch&token=... is a WebSocket (one Durable Object per room
+//   code; needs a login). It relays the lobby, then runs the game itself so no player's browser can cheat.
 import { DurableObject } from 'cloudflare:workers';
 import { TRACK, MAX_LEVEL, priceOf, levelOf, owns as passOwns } from '../public/js/pass.js';
 
@@ -75,8 +75,6 @@ const ONLINE_MS = 150 * 1000;                   // seen in the last 2.5 minutes 
 const RESERVED_NAMES = /^(root|system|support|staff|moderator|mod|owner|official|server|operator|webmaster|null|undefined|cpu|referee)\d*$|^admin/;
 // Per-network limits against scripted sign-up and password-guessing floods. They sit well above what a classroom of
 // friends signing in together would ever do. Another reserved object ("~rl", also the User class) keeps the counters.
-const RANKED_MIN_MS = 3 * 60 * 1000;            // no ranked game is over sooner than this (4 quarters of at least a minute, plus breaks)
-const RANKED_LONE_MS = 60 * 60 * 1000;          // one player's report stands alone after this long (the other never reported)
 const RL_ID = '~rl';
 const RL_REGISTER = { limit: 40, windowMs: 60 * 60 * 1000 };
 const RL_LOGIN = { limit: 150, windowMs: 10 * 60 * 1000 };
@@ -399,35 +397,19 @@ export class User extends DurableObject {
     return true;
   }
   async rankedEntry(name) { return (await this.ctx.storage.get(`lad:${name}`)) || { rating: 1000, w: 0, l: 0, streak: 0, games: 0 }; }
-  // A result counts only when both players report the same winner. Either side alone could otherwise claim a win the
-  // moment a match starts (or after quitting it). Reports that disagree void the match; a report left alone (the other
-  // player dropped out without reporting) is settled after RANKED_LONE_MS, longer than any game takes.
-  async rankedResult(code, reporter, hostWon, score, forfeit = false) {
-    await this.rankedSettle();
+  // The ranked match (if any) a room code was made for, while it is still open: the room plays it and reports the result
+  async rankedMatch(code) {
+    const m = await this.ctx.storage.get(`rm:${code}`);
+    if (!m || m.done || Date.now() - m.at > 2 * 60 * 60 * 1000) return null;
+    return { host: m.host, guest: m.guest };
+  }
+  // The result, from the room that ran the game on the server (players' browsers can't report results any more)
+  async rankedFinal(code, winner, loser, score) {
     const m = await this.ctx.storage.get(`rm:${code}`);
     if (!m) return { error: 'no-match' };
-    if (reporter !== m.host && reporter !== m.guest) return { error: 'not-in-match' };
     if (m.done) return m.void ? { ok: true, void: true } : { ok: true, delta: m.delta, winner: m.winner, loser: m.loser };
-    const now = Date.now();
-    // a forfeit (the other player walked out) can come at any time; it still stands alone only after RANKED_LONE_MS
-    if (now - m.at < RANKED_MIN_MS && !forfeit) return { error: 'too-soon' };
-    const side = reporter === m.host ? 'host' : 'guest', otherSide = side === 'host' ? 'guest' : 'host';
-    m.rep = m.rep || {};
-    if (!m.rep[side]) m.rep[side] = { hostWon: !!hostWon, score: String(score || '').slice(0, 12), at: now };
-    const mineRep = m.rep[side], other = m.rep[otherSide];
-    if (!other) {
-      await this.ctx.storage.put(`rm:${code}`, m);
-      const pend = ((await this.ctx.storage.get('rpend')) || []).filter((c) => c !== code);
-      pend.push(code);
-      await this.ctx.storage.put('rpend', pend.slice(-500));
-      return { ok: true, pending: true };
-    }
-    if (other.hostWon !== mineRep.hostWon) {
-      m.done = true; m.void = true; m.endAt = now;
-      await this.ctx.storage.put(`rm:${code}`, m);
-      return { ok: true, void: true };
-    }
-    return this.rankedApply(code, m, mineRep.hostWon, mineRep.score);
+    if (!((winner === m.host && loser === m.guest) || (winner === m.guest && loser === m.host))) return { error: 'not-in-match' };
+    return this.rankedApply(code, m, winner === m.host, String(score || '').slice(0, 12));
   }
   async rankedApply(code, m, hostWon, score) {
     m.done = true; m.hostWon = !!hostWon; m.score = score; m.endAt = Date.now();
@@ -448,23 +430,7 @@ export class User extends DurableObject {
     await this.ctx.storage.put({ [`lad:${winner}`]: W, [`lad:${loser}`]: L, [`rm:${code}`]: m });
     return { ok: true, delta, winner, loser };
   }
-  // Matches with only one report: once the other player has had far longer than a game to report, the lone report stands
-  async rankedSettle() {
-    const pend = (await this.ctx.storage.get('rpend')) || [];
-    if (!pend.length) return;
-    const now = Date.now(), keep = [];
-    for (const code of pend) {
-      const m = await this.ctx.storage.get(`rm:${code}`);
-      if (!m || m.done) continue;
-      const rep = m.rep && (m.rep.host || m.rep.guest);
-      if (!rep) continue;
-      if (now - rep.at < RANKED_LONE_MS) { keep.push(code); continue; }
-      await this.rankedApply(code, m, rep.hostWon, rep.score);
-    }
-    if (keep.length !== pend.length) await this.ctx.storage.put('rpend', keep);
-  }
   async rankedLadder(name) {
-    await this.rankedSettle();
     const all = await this.ctx.storage.list({ prefix: 'lad:' });
     const rows = [...all].map(([k, v]) => ({ name: k.slice(4), ...v })).sort((a, b) => b.rating - a.rating || b.w - a.w);
     const top = rows.slice(0, 50).map((r, i) => ({ rank: i + 1, ...r }));
@@ -1007,13 +973,6 @@ async function handleRanked(request, env, path) {
   if (lim) return json({ error: 'slow-down', retry: lim }, 429);
   if (path === '/api/ranked/queue') return json(await admin.rankedQueue(me));
   if (path === '/api/ranked/leave') { await admin.rankedLeave(me); return json({ ok: true }); }
-  if (path === '/api/ranked/result') {
-    const body = (await readJson(request, 400)) || {};
-    const code = typeof body.code === 'string' && /^[A-Z0-9]{4,8}$/.test(body.code) ? body.code : null;
-    if (!code) return json({ error: 'bad' }, 400);
-    const r = await admin.rankedResult(code, me, !!body.hostWon, body.score, body.forfeit === true);
-    return r.error ? json(r, 400) : json(r);
-  }
   return json({ error: 'not-found' }, 404);
 }
 
@@ -1128,17 +1087,31 @@ async function handleDrills(request, env, path, url) {
 }
 
 // ---------- Online rooms ----------
+// Before the game: a relay. The room maker (the "host" socket) runs the lobby, and guests' messages reach it tagged
+// with their seat. When the host starts, the game itself runs HERE (src/sim/server-game.js): every player, the host
+// too, only sends controls and draws the snapshots the room sends back, so no browser can change the score, the
+// clock or a ranked result.
+const TICK_MS = 1000 / 30;                 // snapshots 30 times a second (two 1/60 s game steps each)
+const MATCH_MAX_MS = 2 * 60 * 60 * 1000;   // a game left running longer than any real one is stopped
+const OVER_LINGER_MS = 60 * 1000;          // after the final buzzer, the room keeps sending for a minute, then stops
+const READY_WAIT_MS = 30 * 1000;           // someone who never finishes loading doesn't hold up the tip-off for ever
+const SEAT_SIDES = new Set(['home', 'away']);
+
 export class Room extends DurableObject {
   async fetch(request) {
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
-    const role = new URL(request.url).searchParams.get('role');
+    const url = new URL(request.url);
+    const role = url.searchParams.get('role');
+    const user = request.headers.get('X-PP-User') || '';
+    const code = request.headers.get('X-PP-Room') || '';
     const hosts = this.ctx.getWebSockets('host');
     const guests = this.ctx.getWebSockets('guest');
 
     let error = null;
     if (role !== 'host' && role !== 'guest' && role !== 'watch') error = 'bad-role';
-    else if (role === 'host' && hosts.length) error = 'code-taken';
-    else if ((role === 'guest' || role === 'watch') && !hosts.length) error = 'not-found';
+    else if (role === 'host' && (hosts.length || this.match)) error = 'code-taken';
+    else if (role === 'guest' && this.match) error = 'started';
+    else if ((role === 'guest' || role === 'watch') && !hosts.length && !this.match) error = 'not-found';
     else if (role === 'guest' && guests.length >= MAX_GUESTS) error = 'full';
     else if (role === 'watch' && this.ctx.getWebSockets('watch').length >= 8) error = 'full';
 
@@ -1150,20 +1123,28 @@ export class Room extends DurableObject {
     if (!error && role === 'guest') {
       const taken = new Set(guests.map((g) => (g.deserializeAttachment() || {}).slot));
       slot = [1, 2, 3].find((n) => !taken.has(n)) || 1;
-      server.serializeAttachment({ slot });
     }
+    if (!error) server.serializeAttachment({ slot, user, code });
     if (error) {
       server.send(sys('error', { code: error }));
       server.close(4001, error);
     } else {
       server.send(sys('joined', { role, slot, peer: role === 'host' ? guests.length > 0 : true }));
       if (role === 'guest') for (const h of hosts) h.send(sys('peer-joined', { slot }));
-      if (role === 'watch') for (const h of hosts) h.send(sys('watcher-joined'));   // the host re-sends the game setup so the watcher can catch up
+      if (role === 'watch') {
+        if (this.match) server.send(JSON.stringify(this.setupMsg('watchstart')));
+        else for (const h of hosts) h.send(sys('watcher-joined'));
+      }
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  // Who hears a message: the host talks to the guest and every watcher; the guest talks to the host; watchers only listen
+  att(ws) { return ws.deserializeAttachment() || {}; }
+  players() { return [...this.ctx.getWebSockets('host'), ...this.ctx.getWebSockets('guest')]; }
+  everyone() { return [...this.players(), ...this.ctx.getWebSockets('watch')]; }
+  sendAll(list, msg) { for (const ws of list) { try { ws.send(msg); } catch { /* gone */ } } }
+
+  // Who hears a lobby message: the host talks to the guests and watchers; a guest talks to the host; watchers only listen
   others(ws) {
     const [role] = this.ctx.getTags(ws);
     if (role === 'host') return [...this.ctx.getWebSockets('guest'), ...this.ctx.getWebSockets('watch')];
@@ -1171,30 +1152,151 @@ export class Room extends DurableObject {
     return [];
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
     const size = typeof message === 'string' ? message.length : message.byteLength;
-    if (size > MAX_MESSAGE_BYTES) return;
-    // A guest's message reaches the host wrapped with the guest's seat (set here, so nobody can speak for another seat)
+    if (size > MAX_MESSAGE_BYTES || typeof message !== 'string') return;
     const [role] = this.ctx.getTags(ws);
-    let out = message;
-    if (role === 'guest') {
-      if (typeof message !== 'string') return;
-      const slot = (ws.deserializeAttachment() || {}).slot || 1;
-      out = `{"k":"g","s":${slot},"m":${message}}`;
+    if (role !== 'host' && role !== 'guest') return;            // watchers only listen
+    if (this.match || this.starting) {
+      // The game runs here: a player only sends controls, and "loaded"
+      if (!this.match) return;
+      let m;
+      try { m = JSON.parse(message); } catch { return; }
+      const slot = this.att(ws).slot | 0;
+      if (m && m.k === 'i') this.match.input(slot, m);
+      else if (m && m.k === 'ready') this.match.ready(slot);
+      return;
     }
-    for (const peer of this.others(ws)) {
-      try { peer.send(out); } catch { /* peer is gone */ }
+    if (role === 'host') {
+      let m = null;
+      try { m = JSON.parse(message); } catch { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.k === 'start') { await this.startMatch(m); return; }
+      if (m.k !== 'lobby') return;                               // the lobby is all a host sends now
     }
+    // A guest's message reaches the host wrapped with the guest's seat (set here, so nobody can speak for another seat)
+    const out = role === 'guest' ? `{"k":"g","s":${this.att(ws).slot || 1},"m":${message}}` : message;
+    this.sendAll(this.others(ws), out);
+  }
+
+  setupMsg(k) {
+    const s = this.setup;
+    return { k, home: s.home, away: s.away, q: s.q, seats: s.seats.map((x) => [x.slot, x.side, x.pos, x.name]) };
+  }
+
+  // The host pressed Start: check the setup (only real teams, seats of people who are here), then run the game
+  async startMatch(m) {
+    this.starting = true;
+    try {
+      const { ServerMatch, TEAM_COUNT } = await import('./sim/server-game.js');
+      const team = (v) => (Number.isInteger(v) && v >= 0 && v < TEAM_COUNT ? v : -1);
+      const home = team(m.home), away = team(m.away);
+      const q = [1, 2, 3, 5].includes(m.q) ? m.q : 2;
+      if (home < 0 || away < 0) return;
+      const here = new Map(this.players().map((ws) => { const a = this.att(ws); return [a.slot | 0, a]; }));
+      const seats = [], used = new Set();
+      for (const row of Array.isArray(m.seats) ? m.seats.slice(0, 4) : []) {
+        const [slot, side, pos] = Array.isArray(row) ? row : [];
+        if (!Number.isInteger(slot) || !here.has(slot) || used.has(slot) || !SEAT_SIDES.has(side)) continue;
+        if (seats.filter((x) => x.side === side).length >= 2) continue;
+        let p = Number.isInteger(pos) && pos >= 0 && pos < 5 ? pos : 0;
+        const taken = new Set(seats.filter((x) => x.side === side).map((x) => x.pos));
+        if (taken.has(p)) p = [0, 1, 2, 3, 4].find((i) => !taken.has(i));
+        used.add(slot);
+        seats.push({ slot, side, pos: p, name: String(here.get(slot).user || 'Player').slice(0, 16), user: here.get(slot).user || '' });
+      }
+      if (!seats.some((x) => x.slot === 0) || !seats.some((x) => x.slot !== 0)) return;
+      this.setup = { home, away, q, seats, autoSubs: m.autoSubs !== false };
+      // Ranked: only the room made for a ranked match, with its two players on opposite sides
+      this.code = (here.get(0) || {}).code || '';
+      this.ranked = null;
+      const rk = this.code ? await adminStub(this.env).rankedMatch(this.code) : null;
+      if (rk) {
+        const sideOf = (name) => { const x = seats.find((s) => s.user === name); return x ? x.side : null; };
+        const hs = sideOf(rk.host), gs = sideOf(rk.guest);
+        if (hs && gs && hs !== gs) this.ranked = { ...rk, sides: { [rk.host]: hs, [rk.guest]: gs }, done: false };
+      }
+      this.match = new ServerMatch(this.setup);
+      this.startedAt = Date.now(); this.last = Date.now(); this.acc = 0; this.overAt = 0; this.fails = 0;
+      this.sendAll(this.players(), JSON.stringify({ ...this.setupMsg('start'), ranked: this.ranked ? 1 : 0 }));
+      this.sendAll(this.ctx.getWebSockets('watch'), JSON.stringify(this.setupMsg('watchstart')));
+      this.timer = setInterval(() => this.tick(), TICK_MS);
+    } catch (e) {
+      console.error('server game failed to start', e && e.stack || e);
+      this.match = null;
+      this.sendAll(this.players(), JSON.stringify({ k: 'srvfail' }));
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  tick() {
+    const mt = this.match;
+    if (!mt) { this.stopMatch(); return; }
+    const now = Date.now();
+    let el = now - this.last;
+    if (el <= 0) el = TICK_MS;                 // the clock here only moves between events: never stand still
+    this.last = now;
+    this.acc += Math.min(el, 250) / 1000;
+    let frames = 0;
+    while (this.acc >= 1 / 60 - 1e-6 && frames < 15) { this.acc -= 1 / 60; frames++; }
+    if (!mt.started && now - this.startedAt > READY_WAIT_MS) mt.beginIfReady(true);
+    let msg;
+    try { msg = mt.advance(frames); this.fails = 0; } catch (e) {
+      console.error('server game step failed', e && e.stack || e);
+      if (++this.fails > 30) { this.sendAll(this.players(), JSON.stringify({ k: 'srvfail' })); this.stopMatch(); }
+      return;
+    }
+    this.sendAll(this.everyone(), msg);
+    if (mt.result && this.ranked && !this.ranked.done) this.reportRanked(mt.result.homeWon ? 'home' : 'away', mt.result.score);
+    if (mt.over && !this.overAt) this.overAt = now;
+    if ((this.overAt && now - this.overAt > OVER_LINGER_MS) || now - this.startedAt > MATCH_MAX_MS) this.stopMatch();
+  }
+
+  // The ranked result goes straight from here to the ladder (winning side, or a forfeit by whoever walked out)
+  async reportRanked(winSide, score) {
+    const rk = this.ranked;
+    if (!rk || rk.done) return;
+    rk.done = true;
+    const winner = rk.sides[rk.host] === winSide ? rk.host : rk.guest, loser = winner === rk.host ? rk.guest : rk.host;
+    try {
+      const r = await adminStub(this.env).rankedFinal(this.code, winner, loser, score);
+      if (r && !r.error) this.sendAll(this.players(), JSON.stringify({ k: 'rk', winner: r.winner, loser: r.loser, delta: r.delta, void: !!r.void }));
+    } catch (e) { console.error('ranked report failed', e && e.stack || e); }
+  }
+
+  stopMatch() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.match = null;
   }
 
   leave(ws) {
     const [role] = this.ctx.getTags(ws);
-    if (role === 'watch') return;                               // a watcher leaving changes nothing for the players
-    const slot = role === 'guest' ? (ws.deserializeAttachment() || {}).slot || 1 : 0;
+    if (role !== 'host' && role !== 'guest') return;            // a watcher leaving changes nothing for the players
+    const { slot = 0, user = '' } = this.att(ws);
+    if (this.match) {
+      // in the game: the CPU takes over their player and everyone else plays on
+      const mt = this.match;
+      mt.drop(slot);
+      // a ranked player who walks out of a game in progress forfeits it; one who leaves before the tip-off: no game
+      const rk = this.ranked;
+      if (rk && !rk.done && rk.sides[user] && !mt.over) {
+        const g = mt.game;
+        if (mt.started) this.reportRanked(rk.sides[user] === 'home' ? 'away' : 'home', `${g.home.score}-${g.away.score} F`);
+        else rk.done = true;
+      }
+      if (!this.players().some((p) => p !== ws)) {
+        // nobody left playing: stop, and let anyone watching go
+        this.stopMatch();
+        for (const w of this.ctx.getWebSockets('watch')) { try { w.close(4002, 'host-left'); } catch { /* gone */ } }
+      }
+      return;
+    }
     for (const peer of this.others(ws)) {
       try {
         peer.send(sys('peer-left', { slot }));
-        if (role === 'host') peer.close(4002, 'host-left'); // the room ends when the host leaves
+        if (role === 'host') peer.close(4002, 'host-left'); // in the lobby, the room ends when the host leaves
       } catch { /* already closed */ }
     }
   }
@@ -1216,7 +1318,11 @@ export default {
       // Online rooms need a signed-in player
       const user = await authenticate(env, url.searchParams.get('token'));
       if (!user) return new Response('Please log in', { status: 401 });
-      return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
+      // the room learns who is connecting (from the login just checked, never from the page) and its own code
+      const fwd = new Request(request);
+      fwd.headers.set('X-PP-User', user);
+      fwd.headers.set('X-PP-Room', room[1]);
+      return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(fwd);
     }
     if (path === '/api/ping') return json({ ok: true });
     if (path === '/api/save' || path === '/api/save/backups') return handleSave(request, env, path);

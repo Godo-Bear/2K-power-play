@@ -5,6 +5,14 @@
   "name": "2k-power-play",
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
+  // Online games run on the server with the same game code the browser uses; "three" there is the copy in public/vendor
+  "alias": {
+    "three": "./src/sim/three/index.js",
+    "three/addons/loaders/GLTFLoader.js": "./src/sim/three/addons/loaders/GLTFLoader.js",
+    "three/addons/utils/SkeletonUtils.js": "./src/sim/three/addons/utils/SkeletonUtils.js",
+    "three/addons/utils/BufferGeometryUtils.js": "./src/sim/three/addons/utils/BufferGeometryUtils.js",
+    "three/addons/geometries/RoundedBoxGeometry.js": "./src/sim/three/addons/geometries/RoundedBoxGeometry.js"
+  },
   // The game itself: static files
   "assets": {
     "directory": "./public",
@@ -13,8 +21,8 @@
     // /api/* goes to the Worker code (accounts and online rooms) instead of the static files
     "run_worker_first": ["/api/*"]
   },
-  // Durable Objects (all work on the free plan):
-  //  - Room: one per online room code
+  // Durable Objects:
+  //  - Room: one per online room code (relays the lobby, then runs the game on the server)
   //  - User: one per account (password hash and sign-in sessions)
   //    (the same class also runs the one reserved "~admin" object that the admin panel uses)
   // Optional secret: ADMIN_CODE replaces the built-in admin code. Set it with `npx wrangler secret put ADMIN_CODE`.
