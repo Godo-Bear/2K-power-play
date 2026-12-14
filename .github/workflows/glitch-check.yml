@@ -1,0 +1,23 @@
+name: Glitch check
+
+# Plays two games in a headless browser and fails if the ball leaves the hands, jumps, gets dribbled in the air,
+# or the Move Guide's dunks pull the hands off the ball. Runs when the game code changes, or by hand from the Actions tab.
+on:
+  push:
+    paths: ['public/js/**', 'public/assets/**', 'scripts/glitch-check.mjs']
+  workflow_dispatch:
+
+jobs:
+  glitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run glitch

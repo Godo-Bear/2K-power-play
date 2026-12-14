@@ -226,7 +226,7 @@ const crest = (t, cls = 'crest') => `<span class="${cls} shape-${(t.logo && t.lo
 
 // ---------- Home hub ----------
 const TIPS = [
-  'Release your shot in the green zone. Open greens always go in.',
+  'Release your shot in the green zone. Good shooters get a wider green, and their greens almost always drop.',
   'Hit three shots in a row and your player catches fire.',
   'Tired players shoot worse. Check the energy bar and use your bench.',
   'Press the crossover button next to a defender to break their ankles.',
@@ -1561,7 +1561,7 @@ const bindLabel = (id) => {
 const MOVE_TABS = [
   { id: 'see', label: 'Dunks & moves', lab: true },
   { id: 'ball', label: 'With the ball', items: [
-    { b: ['shoot'], how: 'Hold, then release', t: 'Jump shot', d: 'A meter fills while you hold. Let go in the green zone and it almost always goes in.' },
+    { b: ['shoot'], how: 'Hold, then release', t: 'Jump shot', d: 'A meter fills while you hold. Let go in the green zone for the best chance. The zone is wider for good shooters and shrinks from deep.' },
     { b: ['sprint', 'shoot'], how: 'Sprint, then hold Shoot', t: 'Pull-up', d: 'Stop and rise up while you are moving fast.' },
     { b: ['flair', 'shoot'], how: 'Hold Flair, hold Shoot', t: 'Fadeaway', d: 'Lean away from the defender as you shoot. Hard to block.' },
     { b: ['flair', 'shoot'], how: 'In the lane: hold Flair, tap Shoot', t: 'Floater', d: 'A soft, high shot over a big man waiting at the rim.' },
@@ -2961,6 +2961,8 @@ function startContest(kind) {
     else if (kind === 'spot') contest.spots = [[5.6, -70], [5.8, -35], [6.0, 0], [5.8, 35], [5.6, 70]].map(([r, deg]) => new THREE.Vector3(hx - dir * r * Math.cos(deg * Math.PI / 180), 0, r * Math.sin(deg * Math.PI / 180)));
     else contest.spots = [new THREE.Vector3(hx - dir * 7.4, 0, 1.5), new THREE.Vector3(hx - dir * 7.4, 0, -1.5)];
     Object.assign(contest, { drill: kind, rack: 0, ball: 0, reps: 0, makes: 0, pts: 0, t: 999, started: true, pending: false, moneyNow: false, moveAt: -9, offMove: false, lastShot: '' });
+    // the server starts the run too, so the score at the end is taken for this run (and only this one)
+    contest.run = auth.token && !auth.offline ? fetch('/api/drills/start', { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ drill: kind }) }).then((r) => r.json()).then((j) => j.run || '').catch(() => '') : Promise.resolve('');
     contestSpot(true);
   } else if (kind === 'three') {
     // Five racks around the arc, each with four balls worth 1 and a money ball worth 2
@@ -3144,7 +3146,7 @@ function finishContest() {
     $('#crBody').innerHTML = `<div class="drill-grade g${grade.replace('+', 'p')}">${grade}</div><div class="line"><span>Your score</span><b>${score}${newBest ? ' · NEW BEST' : ''}</b></div><div class="drill-board" id="crBoard"></div>`;
     $('#contestPanel').classList.remove('show');
     sfx.cheer(grade.startsWith('A') ? 1 : 0.5);
-    const post = auth.token && !auth.offline ? fetch('/api/drills/score', { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ drill: k, score }) }).catch(() => null) : Promise.resolve();
+    const post = auth.token && !auth.offline ? Promise.resolve(c.run).then((run) => fetch('/api/drills/score', { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ drill: k, score, run: run || '' }) })).catch(() => null) : Promise.resolve();
     post.then(() => showDrillBoard(k, $('#crBoard')));
     setTimeout(() => { if (contest === c) show('contestResult'); }, 900);
     return;

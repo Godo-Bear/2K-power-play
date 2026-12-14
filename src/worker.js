@@ -4,6 +4,49 @@
 // - Hosts online rooms: /api/room/<CODE>?role=host|guest&token=... is a WebSocket that relays
 //   messages between the two players in that room (one Durable Object per room code). Needs a login.
 import { DurableObject } from 'cloudflare:workers';
+import { TRACK, MAX_LEVEL, priceOf, levelOf, owns as passOwns } from '../public/js/pass.js';
+
+// ---------- Power Pass sanity check (cloud saves) ----------
+// The pass is played and saved in the browser, so the server cannot see each game. What it can do is keep its own copy
+// believable: no more XP than an account of that age could have earned, no more coins than that XP (plus every daily and
+// weekly bonus) paid out, only rewards that were really bought, and only the event unlocks that exist. A save that breaks
+// these is corrected before it is stored (the next sync brings the corrected copy down to the browser).
+const PASS_XP_PER_DAY = 6000;                   // about 25 long games a day, every day
+const PASS_EVENT_UNLOCKS = new Set(['ball:retro']);
+function checkPass(raw, createdAt, now = Date.now()) {
+  let s;
+  try { s = JSON.parse(raw); } catch { return { str: raw, fixed: false }; }
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return { str: raw, fixed: false };
+  let fixed = false;
+  const days = Math.max(1, (now - (createdAt || now)) / 864e5 + 1);
+  let xp = Number.isFinite(s.xp) && s.xp >= 0 ? Math.floor(s.xp) : 0;
+  if (xp !== s.xp) fixed = true;
+  if (xp > PASS_XP_PER_DAY * days) { xp = Math.floor(PASS_XP_PER_DAY * days); fixed = true; }
+  const lv = levelOf(xp).level;
+  const bought = [...new Set((Array.isArray(s.bought) ? s.bought : []).filter((l) => Number.isInteger(l) && l >= 2 && l <= MAX_LEVEL && TRACK[l]))];
+  if (!Array.isArray(s.bought) || bought.length !== s.bought.length) fixed = true;
+  // every coin there is to earn: a tenth of the XP per game, the coin levels, a reward bought for coins, the dailies and events
+  let earn = 300 + Math.floor(xp / 10) + 140 * Math.ceil(days) + 120 * Math.ceil(days / 7);
+  for (let l = 2; l <= lv; l++) if (TRACK[l] && TRACK[l].type === 'coins') earn += TRACK[l].amount;
+  for (const l of bought) if (l > lv && TRACK[l].type === 'coins') earn += TRACK[l].amount;
+  let spent = bought.reduce((a, l) => a + priceOf(l), 0);
+  while (spent > earn && bought.length) {
+    const l = bought.pop(); spent -= priceOf(l);
+    if (l > lv && TRACK[l].type === 'coins') earn -= TRACK[l].amount;
+    fixed = true;
+  }
+  let coins = Number.isFinite(s.coins) && s.coins >= 0 ? Math.floor(s.coins) : 0;
+  if (coins !== s.coins) fixed = true;
+  if (coins > earn - spent) { coins = Math.max(0, earn - spent); fixed = true; }
+  const unlocks = (Array.isArray(s.unlocks) ? s.unlocks : []).filter((u) => PASS_EVENT_UNLOCKS.has(u));
+  if (Array.isArray(s.unlocks) && unlocks.length !== s.unlocks.length) fixed = true;
+  const out = { ...s, xp, coins, bought, unlocks, paid: (Array.isArray(s.paid) ? s.paid : []).filter((l) => Number.isInteger(l) && l >= 2 && l <= MAX_LEVEL) };
+  // equipped items must be owned
+  const eq = { ball: 'classic', shoes: 'none', frame: 'basic', title: 'rookie', ...(s.eq && typeof s.eq === 'object' ? s.eq : {}) };
+  for (const [type, def] of [['ball', 'classic'], ['shoes', 'none'], ['frame', 'basic'], ['title', 'rookie']]) if (!passOwns(out, type, eq[type])) { eq[type] = def; fixed = true; }
+  out.eq = eq;
+  return fixed ? { str: JSON.stringify(out), fixed: true } : { str: raw, fixed: false };
+}
 
 const MAX_MESSAGE_BYTES = 32 * 1024;
 const MAX_GUESTS = 3;                             // up to four people in a room: 1 v 1, co-op against the CPU, 2 v 2
@@ -112,6 +155,13 @@ export class User extends DurableObject {
   // another device can never wipe out a career it never had. Careers, seasons and drafts keep their last versions as backups.
   // Older clients (no `times`) never delete anything.
   async putSave(data, updated, times, deleted, bak) {
+    // the Power Pass copy kept here stays believable (see checkPass)
+    let passFixed = false;
+    if (typeof data['pph-pass'] === 'string') {
+      const acct = await this.ctx.storage.get('acct');
+      const r = checkPass(data['pph-pass'], acct && acct.created);
+      if (r.fixed) { data = { ...data, 'pph-pass': r.str }; passFixed = true; }
+    }
     const old = await this.ctx.storage.list({ prefix: 'save:' });
     const saveAt = (await this.ctx.storage.get('saveAt')) || 0;
     const meta = (await this.ctx.storage.get('saveMeta')) || { t: {}, d: {} };
@@ -138,6 +188,8 @@ export class User extends DurableObject {
         meta.d[k] = Math.max(meta.d[k] || 0, t); delete meta.t[k];
       }
     }
+    // a corrected pass is stamped newer than the browser's, so the next sync brings it down
+    if (passFixed && writes['save:pph-pass'] !== undefined) meta.t['pph-pass'] = Math.max(meta.t['pph-pass'] || 0, Date.now() + 5000);
     if (bak && typeof bak === 'object') for (const [k, v] of Object.entries(bak)) if (SAVE_KEY_RE.test(k)) keepOld(k, v);
     if (drops.length) await this.ctx.storage.delete(drops);
     if (Object.keys(writes).length) await this.ctx.storage.put(writes);
@@ -382,7 +434,14 @@ export class User extends DurableObject {
     const winner = hostWon ? m.host : m.guest, loser = hostWon ? m.guest : m.host;
     const W = await this.rankedEntry(winner), L = await this.rankedEntry(loser);
     const exp = 1 / (1 + Math.pow(10, (L.rating - W.rating) / 400));
-    const delta = Math.round(32 * (1 - exp));
+    // The same two players over and over (a friend, or a second account, feeding wins) count for less and less:
+    // full rating for the first game of the day between them, then half, a quarter, then nothing for the rest of the day
+    const pk = `rpair:${[winner, loser].sort().join('|')}`;
+    const pair = ((await this.ctx.storage.get(pk)) || []).filter((t) => Date.now() - t < 864e5);
+    const weight = [1, 0.5, 0.25][pair.length] ?? 0;
+    pair.push(Date.now());
+    await this.ctx.storage.put(pk, pair.slice(-20));
+    const delta = Math.round(32 * (1 - exp) * weight);
     W.rating += delta; W.w++; W.games++; W.streak = Math.max(1, W.streak + 1); W.last = Date.now();
     L.rating = Math.max(100, L.rating - delta); L.l++; L.games++; L.streak = Math.min(-1, L.streak - 1); L.last = Date.now();
     m.delta = delta; m.winner = winner; m.loser = loser;
@@ -451,6 +510,22 @@ export class User extends DurableObject {
   }
   // Practice drills: the best score in each
   async drillsGet() { return (await this.ctx.storage.get('drills')) || {}; }
+  // A drill run starts on the server: a score is only taken for a run that was started, once, and that lasted long enough
+  // to have made those shots (a score posted straight to the API with no run behind it is refused)
+  async drillStart(drill) {
+    const id = crypto.randomUUID().slice(0, 12);
+    await this.ctx.storage.put(`drun:${drill}`, { id, at: Date.now() });
+    return id;
+  }
+  async drillFinish(drill, id, score) {
+    const run = await this.ctx.storage.get(`drun:${drill}`);
+    if (!run || run.id !== id) return { error: 'no-run' };
+    await this.ctx.storage.delete(`drun:${drill}`);
+    const secs = (Date.now() - run.at) / 1000;
+    if (secs > 45 * 60) return { error: 'expired' };
+    if (secs < DRILL_MIN_SECS[drill](score)) return { error: 'too-fast' };
+    return { best: await this.drillPut(drill, score) };
+  }
   async drillPut(drill, score) {
     const m = (await this.ctx.storage.get('drills')) || {};
     if (!(m[drill] >= score)) { m[drill] = score; await this.ctx.storage.put('drills', m); }
@@ -1015,18 +1090,32 @@ async function handleFriends(request, env, path) {
 
 // ---------- Practice drills: your best scores, and a leaderboard of you and your friends ----------
 const DRILLS = new Set(['ft', 'spot', 'cross']);
+const DRILL_MAX = { ft: 25, spot: 10, cross: 8 };
+// The quickest a real run can be: every shot takes a meter, a flight and a reset (about 2 s; counted at 1 s to be safe).
+// Free throws run until the first miss, so a streak of n is at least n shots; the others always take all their shots.
+const DRILL_MIN_SECS = { ft: (n) => n * 1.0, spot: () => 10 * 1.0, cross: () => 8 * 1.2 };
 async function handleDrills(request, env, path, url) {
   const me = await authenticate(env, bearer(request));
   if (!me) return json({ error: 'not-logged-in' }, 401);
   const mine = userStub(env, me);
+  if (path === '/api/drills/start') {
+    if (request.method !== 'POST') return json({ error: 'method' }, 405);
+    const lim = await env.USERS.get(env.USERS.idFromName(RL_ID)).rateHit('drillgo:' + me, 120, 60 * 60 * 1000);
+    if (lim) return json({ error: 'slow-down', retry: lim }, 429);
+    const body = await readJson(request, 200);
+    const drill = body && body.drill;
+    if (!DRILLS.has(drill)) return json({ error: 'bad' }, 400);
+    return json({ run: await mine.drillStart(drill) });
+  }
   if (path === '/api/drills/score') {
     if (request.method !== 'POST') return json({ error: 'method' }, 405);
     const lim = await env.USERS.get(env.USERS.idFromName(RL_ID)).rateHit('drill:' + me, 60, 60 * 60 * 1000);
     if (lim) return json({ error: 'slow-down', retry: lim }, 429);
     const body = await readJson(request, 200);
-    const drill = body && body.drill, score = body && Number(body.score);
-    if (!DRILLS.has(drill) || !Number.isInteger(score) || score < 0 || score > 25) return json({ error: 'bad' }, 400);
-    return json({ best: await mine.drillPut(drill, score) });
+    const drill = body && body.drill, score = body && Number(body.score), run = body && typeof body.run === 'string' ? body.run.slice(0, 20) : '';
+    if (!DRILLS.has(drill) || !Number.isInteger(score) || score < 0 || score > DRILL_MAX[drill]) return json({ error: 'bad' }, 400);
+    const r = await mine.drillFinish(drill, run, score);
+    return r.error ? json(r, 400) : json(r);
   }
   const drill = url.searchParams.get('drill');
   if (!DRILLS.has(drill)) return json({ error: 'bad' }, 400);
@@ -1136,7 +1225,7 @@ export default {
     if (path === '/api/inbox' || path === '/api/inbox/claim') return handleInbox(request, env, path);
     if (path.startsWith('/api/ranked/')) return handleRanked(request, env, path);
     if (path === '/api/friends' || path.startsWith('/api/friends/') || path === '/api/chat') return handleFriends(request, env, path);
-    if (path === '/api/drills/score' || path === '/api/drills/board') return handleDrills(request, env, path, url);
+    if (path === '/api/drills/start' || path === '/api/drills/score' || path === '/api/drills/board') return handleDrills(request, env, path, url);
     if (path === '/api/announcements' && request.method === 'GET') return json({ items: await adminStub(env).activeAnnouncements() });
     if (path.startsWith('/api/')) return new Response('Not found', { status: 404 });
     return env.ASSETS.fetch(request);

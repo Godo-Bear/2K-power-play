@@ -7,6 +7,10 @@
     "dev": "npx wrangler dev",
     "start": "npx serve public",
     "deploy": "npx wrangler deploy",
-    "check-assets": "node scripts/check-assets.mjs"
+    "check-assets": "node scripts/check-assets.mjs",
+    "glitch": "node scripts/glitch-check.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
   }
 }

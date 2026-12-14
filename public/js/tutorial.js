@@ -10,7 +10,7 @@ const STEPS = [
   { id: 'move', side: 'user', title: 'Move', text: () => `Move your player with ${k('up')} ${k('left')} ${k('down')} ${k('right')} or the left stick.` },
   { id: 'sprint', side: 'user', title: 'Sprint', text: () => `Hold ${k('sprint')} while moving to sprint. Sprinting uses stamina (the bar in the bottom-left).` },
   { id: 'jumper', side: 'user', title: 'Jump shot', text: () => `Stand away from the rim, <b>hold</b> ${k('shoot')} and <b>release</b> when the meter reaches the green zone.` },
-  { id: 'green', side: 'user', title: 'Perfect release', text: () => `Now try to land an <b style="color:#3dff7a">EXCELLENT</b> release: let go of ${k('shoot')} exactly in the green. Open green shots always go in.`, skippable: true },
+  { id: 'green', side: 'user', title: 'Perfect release', text: () => `Now try to land an <b style="color:#3dff7a">EXCELLENT</b> release: let go of ${k('shoot')} exactly in the green. The better the shooter, the wider the green and the surer the make.`, skippable: true },
   { id: 'layup', side: 'user', title: 'Layup or dunk', text: () => `Drive toward the rim (hold ${k('sprint')}) and press ${k('shoot')} when you're close. Fast, athletic players will dunk.` },
   { id: 'pass', side: 'user', title: 'Passing', text: () => `Press ${k('pass')} to pass. Point the move direction at a teammate to choose who gets it.` },
   { id: 'cross', side: 'user', title: 'Crossover', text: () => `Press ${k('move')} with the ball for a crossover burst. Do it next to a defender to break their ankles.` },

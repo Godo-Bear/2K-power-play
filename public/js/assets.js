@@ -75,13 +75,17 @@ export async function loadCustomAssets() {
   // Motion-captured upper-body clips (a jump shot and a dribble), layered over the procedural body. Only the motion is
   // stored (public/assets/anims), retargeted onto the player model from the original GLB files
   if (m.player?.overlays) jobs.push(attempt('animations', async () => {
-    const out = {};
-    await Promise.all(Object.entries(m.player.overlays).map(async ([k, file]) => {
+    const out = {}, meta = {};
+    await Promise.all(Object.entries(m.player.overlays).map(async ([k, spec]) => {
+      // "anims/x.json", or { "file": "anims/x.json", "release": 0.5 } for the action clips (the second the ball leaves the hands)
+      const file = typeof spec === 'string' ? spec : spec && spec.file;
+      if (!file) return;
       const res = await fetch(url(file));
       if (!res.ok) throw new Error(`${file}: ${res.status}`);
       out[k] = THREE.AnimationClip.parse(await res.json());
+      if (spec && typeof spec === 'object' && Number.isFinite(spec.release)) meta[k] = { release: spec.release };
     }));
-    custom.overlays = out;
+    custom.overlays = out; custom.overlayMeta = meta;
   }));
   // Modelled hair styles: one mesh per style, plus the measurements of the head they were made on
   if (m.player?.hairStyles) jobs.push(attempt('hair styles', async () => {
@@ -665,7 +669,7 @@ export function applyCustomPlayer(player) {
         const bone = model.getObjectByName(tr.name.split('.')[0]);
         if (bone) ch.push({ bone, it: tr.createInterpolant(), arm: /_[LR]_/.test(bone.name) });
       }
-      if (ch.length) player.ov[k] = { ch, w: 0, dur: clip.duration };
+      if (ch.length) player.ov[k] = { ch, w: 0, dur: clip.duration, rel: custom.overlayMeta && custom.overlayMeta[k] ? custom.overlayMeta[k].release : null };
     }
     let kr = null, kl = null;
     model.traverse((o) => { if (!kr && /^CC_Base_R_Mid1/.test(o.name)) kr = o; if (!kl && /^CC_Base_L_Mid1/.test(o.name)) kl = o; });
@@ -721,7 +725,7 @@ function updateOverlays(player, dt, state, speed, ctx) {
   // stretched over however long this jump lasts, so the reach peaks at the top of the jump
   if (O.jump) {
     const o = O.jump;
-    const jumping = state === 'jump' && player.jumpT >= 0 && player.jumpDur > 0 && !(ctx.hasBall && !ctx.move);   // with the ball in the air his hands stay on it
+    const jumping = state === 'jump' && player.jumpT >= 0 && player.jumpDur > 0 && !(ctx.hasBall && (!ctx.move || ctx.move === 'stepback'));   // with the ball in the air his hands stay on it
     // a ball caught in the air (an alley-oop, a rebound) takes the arms from it at once, so the hands go straight to the ball
     o.w += ((jumping ? 1 : 0) - o.w) * Math.min(1, dt * (jumping ? 18 : ctx.hasBall ? 40 : 8));
     if (o.w < 0.005) o.w = 0;
@@ -772,7 +776,35 @@ function updateOverlays(player, dt, state, speed, ctx) {
   }
   if (shooting || dribbling || pumping) res.arms = true;
   if (shooting) res.legs = false;    // the jump shot's legs stay procedural (the game does the jump)
+  // Optional action clips (assets.json player.overlays: layup, dunk, pass, catch). Each one, when given, plays over the arms
+  // and upper body for the whole move, timed so its release frame lands on the game's release; the legs stay the game's.
+  for (const name of ACTIONS) {
+    const o = O[name];
+    if (!o) continue;
+    const t = actionClipTime(name, o, state, ctx);
+    const want = t != null;
+    o.w += ((want ? 1 : 0) - o.w) * Math.min(1, dt * (want ? 30 : 10));
+    if (o.w < 0.005) { o.w = 0; continue; }
+    if (want) o.t = t;
+    applyOverlay(o, Math.max(0, Math.min(o.dur - 0.01, o.t || 0)), o.w, false);
+    if (o.w > 0.5) { res.arms = true; res.legs = false; }
+  }
   return res;
+}
+// The action clips, and where in each the game is now (null when the clip has nothing to do this frame).
+// Releases in the game: a layup at 0.3 s into it, a dunk at 0.38 s; a pass leaves at once and its pose lasts 0.32 s;
+// a catch lasts 0.16 s. A clip's own release (assets.json "release", else 40% of the way through) is lined up with these.
+const ACTIONS = ['layup', 'dunk', 'pass', 'catch'];
+function actionClipTime(name, o, state, ctx) {
+  const rel = o.rel != null ? o.rel : o.dur * 0.4, a = ctx.actionT || 0;
+  if (name === 'layup' || name === 'dunk') {
+    if (state !== name) return null;
+    const at = name === 'dunk' ? 0.38 : 0.3;
+    return a <= at ? (a / at) * rel : rel + (a - at);
+  }
+  if (name === 'pass') return ctx.passT > 0 ? rel + (0.32 - ctx.passT) * ((o.dur - rel) / 0.32) : null;
+  if (name === 'catch') return ctx.hasBall && (ctx.catchT || 0) > 0 ? (1 - ctx.catchT / 0.16) * o.dur : null;
+  return null;
 }
 // Where the hands hold the ball this frame (relative to the player's position), for the game to put the ball there
 function recordBallHold(player, ctx, state) {
@@ -803,7 +835,7 @@ function recordBallHold(player, ctx, state) {
     player.ballHold = { kind: 'finish', both, x: k.x - r0.x, y: k.y + (both ? 0.02 : 0.1) - r0.y, z: k.z - r0.z };
     return;
   }
-  if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0 || (ctx.airborne && state === 'jump' && !ctx.move)) && state !== 'shoot' && state !== 'ft' && !(ctx.passT > 0)
+  if (((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0 || (ctx.airborne && state === 'jump' && (!ctx.move || ctx.move === 'stepback'))) && state !== 'shoot' && state !== 'ft' && !(ctx.passT > 0)
     && !(O && O.jumpshot && O.jumpshot.w > 0.6)) {
     h.updateMatrix(); h.matrixWorld.multiplyMatrices(player.root.matrixWorld, h.matrix);
     const [kr, kl] = player.knuckles, top = h.children[0] || h;
@@ -813,7 +845,7 @@ function recordBallHold(player, ctx, state) {
     return;
   }
   if (!O) return;
-  const shot = O.jumpshot && O.jumpshot.w > 0.6;
+  const shot = O.jumpshot && O.jumpshot.w > ((state === 'shoot' || state === 'ft') && !ctx.released ? 0.05 : 0.6);   // a shot gathers into both hands from its first frames
   const dk = (ctx.ballSide || 1) > 0 ? 'dribbleLeft' : 'dribbleRight';
   const drib = !shot && O[dk] && O[dk].w > 0.6;
   if (!shot && !drib) return;
@@ -1392,7 +1424,7 @@ function choosePose(p, state, ctx) {
     const d = _nv([wx * c - wz * sn, Math.max(-0.5, Math.min(0.8, wy / Math.max(0.6, Math.hypot(wx, wz)))), wx * sn + wz * c]);
     const hand = (sd) => L_(_nv([d[0] * 0.8 + sd * 0.3, d[1] - 0.15, Math.max(0.3, d[2]) * 0.8]), _nv([d[0] - sd * 0.12, d[1] + 0.1, Math.max(0.35, d[2])]));
     out.aL = hand(1); out.aR = hand(-1); out.rateA = 14;
-  } else if (ctx.hasBall && ctx.airborne && state === 'jump' && !ctx.move) {
+  } else if (ctx.hasBall && ctx.airborne && state === 'jump' && (!ctx.move || ctx.move === 'stepback')) {   // a step-back hop gathers it too
     // The ball taken in the air (a rebound, a lob): held high in both hands until he lands
     out.aL = L_([0.32, 0.72, 0.6], [-0.42, 0.62, 0.66]); out.aR = L_([-0.32, 0.72, 0.6], [0.42, 0.62, 0.66]); out.rateA = 26;
   } else if (ctx.hasBall && (ctx.chinT || 0) > 0 && !ctx.airborne) {
@@ -1755,7 +1787,7 @@ function twoHandHold(state, ctx) {
   const t = ctx.actionT || 0;
   if (state === 'dunk') return (ctx.style === 'twohand' || ctx.style === 'alley') && t < 0.38;
   if (state === 'layup') return t < (ctx.style === 'floater' ? 0.22 : 0.13);
-  if (state === 'shoot' || state === 'ft' || ctx.passT > 0 || ctx.move) return false;
+  if (state === 'shoot' || state === 'ft' || ctx.passT > 0 || (ctx.move && !(ctx.move === 'stepback' && ctx.airborne))) return false;
   if (ctx.stumble && !((ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0)) return false;
   return (ctx.chinT || 0) > 0 || (ctx.catchT || 0) > 0 || !!ctx.airborne;
 }

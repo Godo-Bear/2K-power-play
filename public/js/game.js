@@ -633,6 +633,29 @@ export class Game {
     return { p: Math.max(0.02, Math.min(0.95, base * contest + spot)), three, d, contest };
   }
 
+  // The green release depends on who is shooting and from where: a great shooter gets a wider green zone and his greens
+  // nearly always drop; a big man from deep gets a sliver of one, and even a green from him can rim out
+  shotRating(p, pos = p.pos) {
+    const hoop = this.hoopOf(p.team);
+    const d = Math.hypot(pos.x - hoop.x, pos.z);
+    const rating = d < 3.2 ? p.r.inside : !this.isThree(p.team, pos.x, pos.z) ? p.r.mid : p.r.three;
+    return { rating, d };
+  }
+  greenWin(p) {
+    const { rating, d } = this.shotRating(p);
+    const skill = Math.max(0.4, Math.min(1.25, 0.55 + (rating - 50) / 50 * 0.65));
+    const deep = Math.max(0.35, 1 - Math.max(0, d - 7.6) * 0.14);   // past the line the window closes fast
+    return this.diff.greenWindow * skill * deep;
+  }
+  ftWin(p) { return this.diff.greenWindow * 1.2 * Math.max(0.6, Math.min(1.15, 0.6 + this.ftRating(p) / 100 * 0.55)); }
+  greenMake(p, contest) {
+    const { rating, d } = this.shotRating(p);
+    let m = Math.max(0.7, Math.min(0.98, 0.62 + rating / 100 * 0.36));
+    if (contest < 0.7) m *= 0.92;                                  // a hand right in his face
+    m *= Math.max(0.55, 1 - Math.max(0, d - 8.5) * 0.1);           // very deep greens are not automatic
+    return m;
+  }
+
   // ---------- Actions ----------
   // Labels shown when the game picks a special move for you
   static lite = false;   // set by the graphics level: Low and Medium skip referees and benches
@@ -763,12 +786,12 @@ export class Game {
     if (p.state === 'shoot') {
       const val = Math.min(1.25, p.actionT / METER_TIME);
       const err = val - METER_TARGET;
-      const w = isUser ? this.diff.greenWindow : 0.06;
+      const w = isUser ? this.greenWin(p) : 0.06;
       const ae = Math.abs(err);
       if (ae <= w) {
         label = 'EXCELLENT'; color = '#3dff7a';
         // A green release by a human almost always goes in, even with a hand in the face
-        if (isUser) prob = info.contest >= 0.7 ? 1 : 0.94;
+        if (isUser) prob = this.greenMake(p, info.contest);
         else prob *= 1.24;
       } else if (ae <= w * 2.5) { label = err < 0 ? 'SLIGHTLY EARLY' : 'SLIGHTLY LATE'; color = '#ffd60a'; prob *= 0.78; }
       else if (ae <= w * 5) { label = err < 0 ? 'EARLY' : 'LATE'; color = '#ff8c1a'; prob *= 0.4; }
@@ -1168,10 +1191,11 @@ export class Game {
     const userShoots = p.team.human && !!p.team.input && !this.autoplay;
     const val = Math.min(1.25, p.actionT / METER_TIME);
     const err = val - METER_TARGET, ae = Math.abs(err);
-    const w = this.diff.greenWindow * 1.2;
-    let prob = this.ftRating(p) / 100;
+    const ftr = this.ftRating(p);
+    const w = this.ftWin(p);
+    let prob = ftr / 100;
     let label, color;
-    if (ae <= w) { label = 'EXCELLENT'; color = '#3dff7a'; prob = 1; }
+    if (ae <= w) { label = 'EXCELLENT'; color = '#3dff7a'; prob = Math.min(1, 0.8 + ftr / 100 * 0.22); }   // a poor shooter's green can still rim out
     else if (ae <= w * 2.5) { label = err < 0 ? 'SLIGHTLY EARLY' : 'SLIGHTLY LATE'; color = '#ffd60a'; prob *= 0.85; }
     else if (ae <= w * 5) { label = err < 0 ? 'EARLY' : 'LATE'; color = '#ff8c1a'; prob *= 0.55; }
     else { label = err < 0 ? 'VERY EARLY' : 'VERY LATE'; color = '#ff3b3b'; prob *= 0.15; }
@@ -2039,13 +2063,13 @@ export class Game {
           m.visible = true;
           m.player = p;
           m.value = Math.min(1.2, p.actionT / METER_TIME);
-          m.win = this.diff.greenWindow;
+          m.win = this.greenWin(p);   // the zone on the meter is this shooter's own window from here
           m.result = null;
           m.hideT = undefined;
           if (this.inputOf(p).pressed.pass && p.actionT < METER_TIME * 0.85 && p.actionT > 0.04) { this.pumpFake(p); return; }
           if (this.simple && p.team === this.user && !this.opts.versus) {
             // Simple controls: the release happens on its own, close to the ideal moment
-            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.diff.greenWindow * METER_TIME * 2.4;
+            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.greenWin(p) * METER_TIME * 2.4;
             if (p.actionT >= p.simpleAt) { p.simpleAt = null; this.releaseShot(p); }
           } else if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseShot(p);
         }
@@ -2060,11 +2084,11 @@ export class Game {
           m.visible = true;
           m.player = p;
           m.value = Math.min(1.2, p.actionT / METER_TIME);
-          m.win = this.diff.greenWindow * 1.2;
+          m.win = this.ftWin(p);
           m.result = null;
           m.hideT = undefined;
           if (this.simple && p.team === this.user && !this.opts.versus) {
-            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.diff.greenWindow * METER_TIME * 1.4;
+            if (p.simpleAt == null) p.simpleAt = METER_TIME * METER_TARGET + (Math.random() - 0.5) * this.ftWin(p) * METER_TIME * 1.4;
             if (p.actionT >= p.simpleAt) { p.simpleAt = null; this.releaseFT(p); }
           } else if (!this.inputOf(p).held.shoot || p.actionT > METER_TIME * 1.25) this.releaseFT(p);
         }
@@ -2161,12 +2185,18 @@ export class Game {
         // remember where the hands have it (in his own space), so the first dribble starts from there
         const c = Math.cos(p.facing), s = Math.sin(p.facing);
         p.holdFrom = { x: H.x * c - H.z * s, y: H.y, z: H.x * s + H.z * c, t: this.time, fresh: true };
-      } else if ((p.airborne || (p.catchT || 0) > 0 || (p.chinT || 0) > 0) && p.state === 'idle' && !(p.moveT > 0)) {
+      } else if ((p.airborne || (p.catchT || 0) > 0 || (p.chinT || 0) > 0) && p.state === 'idle' && (!(p.moveT > 0) || (p.moveName === 'stepback' && p.airborne))) {
         // Taken in the air (a rebound, a lob), or the frame it is caught before the model's hands have it: up in front of
         // his chest, never dribbled in mid-air or bounced once on the floor on the way in
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
         b.pos.set(p.pos.x + fwd.x * 0.3, p.y + p.data.height * 0.78, p.pos.z + fwd.z * 0.3);
         hold = 'air';
+      } else if ((p.state === 'shoot' || p.state === 'layup' || p.state === 'ft' || p.state === 'dunk') && p.actionT < 0.05 && p.bl && p.bl.f === this.ballFrame - 1 && !(p.state === 'dunk' && H && H.kind === 'dunk')) {
+        // The first frame of a shot, finish or dunk, before the model's hands for it exist: the ball stays where it was
+        // (the next frame eases it into the new hold instead of it jumping to a stand-in spot for a frame)
+        const L = p.bl, c = Math.cos(p.facing), s = Math.sin(p.facing);
+        b.pos.set(p.pos.x + L.x * c + L.z * s, p.y + L.y, p.pos.z - L.x * s + L.z * c);
+        p.ease = null; hold = 'keep';
       } else if (p.state === 'shoot' || p.state === 'layup' || p.state === 'ft') {
         const u = Math.min(1, p.actionT / 0.3);
         const fwd = tmp.set(Math.sin(p.facing), 0, Math.cos(p.facing));
