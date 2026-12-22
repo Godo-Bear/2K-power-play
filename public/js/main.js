@@ -3500,7 +3500,7 @@ function showLogin(unreachable) {
   setTimeout(() => { try { $('#loginUser').focus(); } catch { /* ignore */ } }, 60);
 }
 function enterGame() {
-  updateAccountUI(); renderHome(); show('menu'); musicMaybe();
+  updateAccountUI(); renderHome(); show('sports'); musicMaybe();   // first, choose a sport (only basketball so far)
   refreshNotice();
   try { newDay(); refreshTrDot(); } catch { /* the trophy room is optional */ }
   refreshFriendsDot();
@@ -3519,6 +3519,9 @@ async function applyInbox() {
   sfx.levelUp();
   renderHome();
 }
+// Sport picker: basketball opens its home hub; the hub's back button returns here
+$('#spBasketball').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); renderHome(); show('menu'); });
+$('#hubSports').addEventListener('click', () => { sfx.menu(); show('sports'); });
 $('#giftOk').addEventListener('click', () => { sfx.select(); $('#giftModal').hidden = true; renderHome(); });
 
 async function refreshNotice() {

@@ -76,10 +76,24 @@
   </div>
   <div id="admin" class="screen"></div>
 
+  <!-- Sport picker: the first screen after signing in (basketball opens the basketball home hub) -->
+  <div id="sports" class="screen">
+    <div class="logo"><span>2K</span><b>POWER PLAY</b></div>
+    <h2 class="sp-title">Choose ur sport</h2>
+    <div class="sp-grid" role="list">
+      <button type="button" class="sp-card sp-bball" id="spBasketball" role="listitem">
+        <span class="sp-ico" aria-hidden="true">🏀</span><b>Basketball</b><small>Play now</small>
+      </button>
+      <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">⚽</span><b>Soccer</b><small>Coming soon</small></div>
+      <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">⛳</span><b>Golf</b><small>Coming soon</small></div>
+      <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">🏉</span><b>Rugby</b><small>Coming soon</small></div>
+    </div>
+  </div>
+
   <!-- Home hub -->
   <div id="menu" class="screen">
     <header class="hub-top">
-      <div class="hub-brand"><div class="logo mini"><span>2K</span><b>POWER PLAY</b></div>
+      <div class="hub-brand"><button type="button" id="hubSports" class="sp-back" aria-label="Back to choosing a sport" title="All sports">‹</button><div class="logo mini"><span>2K</span><b>POWER PLAY</b></div>
         <button type="button" id="adminBall" class="ball-btn" aria-label="Admin panel" title="Admin">
           <svg viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="ballG" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#ffb25e"/><stop offset=".55" stop-color="#ee7a24"/><stop offset="1" stop-color="#a84a12"/></radialGradient></defs><circle cx="50" cy="50" r="46" fill="url(#ballG)" stroke="#3a1c08" stroke-width="3"/><path d="M50 4v92M4 50h92" stroke="#2b1405" stroke-width="3.2" fill="none"/><path d="M16 17c20 14 20 52 0 66M84 17c-20 14-20 52 0 66" stroke="#2b1405" stroke-width="3.2" fill="none"/></svg>
         </button></div>

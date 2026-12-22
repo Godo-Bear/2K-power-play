@@ -77,6 +77,8 @@ async function openPage() {
     localStorage.setItem('pph-auth', JSON.stringify({ user: u, token: t }));
   }, [user, reg.token]);
   await pg.goto(URL_BASE + '/', { waitUntil: 'commit' });
+  await pg.waitForSelector('#sports.show');
+  await pg.click('#spBasketball');   // the sport picker comes first
   await pg.waitForSelector('#menu.show');
   return { pg, errors };
 }
