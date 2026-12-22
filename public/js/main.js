@@ -3421,6 +3421,9 @@ function frame() {
     if (netPlaying() && online.menu) resume();
     else if (mode === 'game') pause(); else if (mode === 'paused') resume();
   }
+  // Signing in or choosing a sport: those screens cover everything, so the basketball demo behind them is not run or drawn
+  const top = mode === 'menu' && shown();
+  if (top && (top.id === 'sports' || top.id === 'login')) return;
   if (game) {
     if (mode === 'game') {
       stepGame(dt);

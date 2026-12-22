@@ -1607,7 +1607,9 @@ td.young { color: #3dff7a; } td.old { color: #ff8c1a; }
 [data-calm="1"] .sg.card .sg-stamp { animation: none; }
 
 /* ---------- Sport picker (the first screen after signing in) ---------- */
-#sports { background: radial-gradient(ellipse at 50% 40%, rgba(5,7,12,0.55), rgba(5,7,12,0.94) 75%); gap: clamp(14px, 3vh, 26px); overflow-y: auto; }
+#sports { gap: clamp(14px, 3vh, 26px); overflow-y: auto; z-index: 20; }
+/* Before a sport is chosen (signing in, the sport picker) nothing basketball shows behind: a solid backdrop of its own */
+#sports, #login { background: radial-gradient(ellipse at 15% -10%, rgba(53,240,255,0.2), transparent 55%), radial-gradient(ellipse at 90% 110%, rgba(255,46,136,0.22), transparent 55%), repeating-linear-gradient(135deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 24px), var(--bg); }
 #sports .logo span { font-size: clamp(22px, 4.5vw, 40px); }
 #sports .logo b { font-size: clamp(32px, 7vw, 68px); }
 .sp-title { color: var(--text); text-align: center; }
