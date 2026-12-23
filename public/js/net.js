@@ -22,6 +22,9 @@ const ERRORS = {
 };
 
 // ---------- Connection ----------
+// why the server closed a connection (its close codes, see src/worker.js)
+const CLOSE_REASONS = { 4002: 'The host left, so the room has closed.', 4003: 'That match cannot be watched.' };
+
 export class Room {
   constructor(code, role, on) {
     this.code = code; this.role = role; this.on = on;
@@ -47,11 +50,12 @@ export class Room {
       on.message && on.message(m, 0);
     };
     this.ws.onerror = () => { if (!this.joined && !this.error) this.error = 'Online play is not available here. It needs the game to be running on its Cloudflare site.'; };
-    this.ws.onclose = () => {
+    this.ws.onclose = (e) => {
       this.open = false;
       if (this.closed) return;
       this.closed = true;
-      on.closed && on.closed(this.error || (this.joined ? 'Connection lost.' : 'Online play is not available here. It needs the game to be running on its Cloudflare site.'));
+      const why = e && CLOSE_REASONS[e.code];
+      on.closed && on.closed(this.error || why || (this.joined ? 'Connection lost.' : 'Online play is not available here. It needs the game to be running on its Cloudflare site.'));
     };
   }
 

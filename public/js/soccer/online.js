@@ -73,6 +73,7 @@ function connect(A, role, code, err) {
       if (o !== st) return;
       const playing = st.playing;
       o = null;
+      if (playing && A.runner && A.runner.match.result) return;     // the match is over: the result stands, the final screen stays
       if (playing && A.runner) {
         A.toast(`Online: ${why}`, 4);
         A.runner.cfg.onQuit(A.runner.match);
@@ -116,6 +117,7 @@ function message(A, m, slot) {
   } else if (m.k === 'ss' && st.playing) {
     if (A.runner && A.runner.net) A.runner.match.receive(m);
   } else if (m.k === 'srvfail') {
+    if (st.playing && A.runner && A.runner.match.result) return;
     if (st.playing && A.runner) { A.toast('The game stopped on the server.', 4); A.runner.cfg.onQuit(A.runner.match); }
     else { st.starting = false; lobby(A, typeof m.why === 'string' ? m.why.slice(0, 120) : 'The server could not start the game. Try again.'); }
   }

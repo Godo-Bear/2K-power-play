@@ -188,7 +188,10 @@ table.soc-table td.n { text-align: right; font-variant-numeric: tabular-nums; }
 #socTouch .st-switch { right: 2px; bottom: 136px; width: 54px !important; height: 54px !important; }
 
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {
-  .soc-grid { grid-template-columns: 1fr 1fr; grid-template-rows: none; grid-auto-rows: minmax(92px, auto); overflow: auto; max-height: 72vh; }
+  /* rows as tall as their tiles, and the whole screen scrolls (a scroll box of its own would squeeze the rows and
+     slide the tall Kick off tile under the next one) */
+  .soc-grid { grid-template-columns: 1fr 1fr; grid-template-rows: none; grid-auto-rows: auto; margin-top: 8px; }
+  .soc-grid .tile { min-height: 92px; }
   .soc-top { gap: 8px; } .soc-top .logo.mini { display: none; }
   #socMenu .soc-foot .tip { display: none; }
   .soc-grid .tile.hero { grid-column: 1 / -1; grid-row: auto; min-height: 230px; }
@@ -215,4 +218,22 @@ table.soc-table td.n { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) {
   table.soc-table td, table.soc-table th { padding: 6px 5px; }
   table.soc-table .wdl, table.soc-table .form { display: none; }
+}
+/* phones held sideways (short, wide screens): a compact Kick off tile with room for its pickers and buttons */
+@media (max-height: 520px) and (min-width: 761px) {
+  .soc-grid { grid-template-columns: 2fr 1fr 1fr 1fr; grid-template-rows: minmax(100px, auto) minmax(92px, auto) minmax(54px, auto); gap: 8px; }
+  #socMenu .tile.hero { padding: 10px 14px; gap: 4px; }
+  #socMenu .tile.hero .t-title { display: none; }
+  #socMenu .tile.hero .t-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; font-size: 11.5px; }
+  #socMenu .tile.hero .soc-qm { gap: 8px; margin: 2px 0; }
+  #socMenu .tile.hero .soc-crest { width: 40px; height: 40px; font-size: 20px; }
+  #socMenu .tile.hero .qt { min-width: 0; gap: 3px; }
+  #socMenu .tile.hero .qt-row { gap: 4px; }
+  #socMenu .tile.hero .qt-name { font-size: 12px; max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #socMenu .tile.hero .soc-arrow { width: 26px; height: 26px; font-size: 15px; }
+  #socMenu .tile.hero .soc-cta { padding: 8px 16px; font-size: 14px; }
+  #socMenu .tile.hero #socRandom { width: 34px !important; height: 34px !important; }
+  #socMenu .tile.hero .soc-btn { padding: 7px 12px; font-size: 13px; }
+  .soc-grid .t-practice, .soc-grid .t-stats { padding: 8px 16px; }
+  .soc-grid .t-icon { font-size: 20px; }
 }

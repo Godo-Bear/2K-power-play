@@ -1,7 +1,8 @@
-# 2K Power Play 🏀
+# 2K Power Play 🏀⚽
 
-A modern 3D basketball game that runs in the browser. It's an original game with a fictional league of 16 teams,
-built with Three.js and deployed on Cloudflare Workers.
+A modern 3D sports game that runs in the browser: **basketball** and **soccer**. It's an original game with fictional
+leagues (16 basketball teams, 20 soccer clubs in two divisions), built with Three.js and deployed on Cloudflare Workers.
+Pick a sport on the first screen.
 
 ## Features
 
@@ -68,6 +69,28 @@ built with Three.js and deployed on Cloudflare Workers.
 - Every action can be remapped, including to mouse buttons and the scroll wheel
 - **Mouse lock**: in a game the mouse locks to the game view (cursor hidden, every click goes to the game). Right-click, middle-click, the back/forward side buttons and dragging never open browser menus, leave the page or select text. Esc frees the mouse and pauses; Resume or a click on the game locks it again. It can be turned off in Settings
 - **Custom 3D models and textures**: see [`public/assets/README.md`](public/assets/README.md)
+
+## Soccer
+
+**Modes** (the soccer home screen has the same layout as basketball's)
+- **Kick off**: any two clubs, your choice of side, difficulty (Amateur to Legendary), half length, extra time and penalties; a second controller joins your side
+- **Player Career**: create a player (position, look, height), start at a Division 2 club, grow from match ratings, goals and assists, and move clubs on offers at the end of each season
+- **Online**: rooms for up to four people (one against one, two against two, or together against the computer), played on the server
+- **Season**: a full league season with promotion and relegation, a table, top scorers and results
+- **Manager Mode** (in place of basketball's contests): tactics (formation, mentality, pressing, line-up), transfers with a budget, the board's objective, prize money and trophies
+- **Draft**: pick a formation, a captain and an XI from cards, then win four knockout rounds in a row
+- **Practice**: free play, free kicks and penalties
+
+**Rules**: kick-offs, throw-ins, corners, goal kicks, free kicks and penalties; offside; fouls with advantage, yellow and red
+cards; added time; extra time and penalty shoot-outs in knockouts; five substitutions (the computer makes its own from the
+hour). The stadium wears the home club's colours, with the away fans in theirs.
+
+**Controls** (remappable in Soccer, Controls): move with WASD or the arrow keys; J pass, K shoot, I lob or cross, L through
+ball, Q switch player, E finesse, Space jockey or shield, Shift sprint, R skill move. Defending, the same buttons contain,
+tackle, slide and rush the keeper. Gamepads use the usual football layout; touch controls appear on touch screens.
+
+**Checks**: `npm run soccer-check` plays whole matches with the engine (no browser needed) and fails on NaN positions,
+stuck play, players inside each other, rules that never fire, or an online copy that drifts from the server's match.
 
 ## Controls (defaults, all remappable in the Controls menu)
 
@@ -259,8 +282,16 @@ public/
   js/input.js, audio.js     remappable controls and synthesized sound
   assets/                   your uploaded models and textures
   vendor/three/             Three.js (MIT)
+  soccer.css                soccer screens
+  js/soccer/sim/            soccer engine (no page needed): match rules, ball physics, players, computer players, clubs
+  js/soccer/view.js, stadium.js, anim.js   the 3D match: stadium and crowd, players and their animations, cameras
+  js/soccer/runner.js, hud.js, controls.js the match screen: game loop, HUD and menus, keyboard/gamepad/touch
+  js/soccer/app.js, modes.js, league.js    soccer home screen, the modes, seasons and transfers
+  js/soccer/online.js, netmatch.js         online rooms, and drawing the server's match
 src/worker.js               Cloudflare Worker: static site, accounts, online rooms (lobby relay, then the server-run match)
-src/sim/                    the game modules set up to run on the server (a stand-in page, and "three" for the bundle)
+src/sim/                    the game modules set up to run on the server (a stand-in page, and "three" for the bundle);
+                            soccer-server.js runs online soccer matches
+scripts/                    glitch-check.mjs (basketball), soccer-check.mjs, check-assets.mjs
 ```
 
 ## 3D model credits
