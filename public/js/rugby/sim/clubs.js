@@ -2,7 +2,7 @@
 // club, so a club has the same players on every device and on the server.
 import { rng, hashStr, clamp, POS, ATT, PROFILE, ovrAt } from './core.js';
 
-// kit: [shirt, shorts, socks, trim, pattern]; pattern 0 plain, 1 stripes, 2 hoops, 3 sash, 4 halves, 5 chest band
+// kit: [shirt, shorts, socks, trim, pattern]; pattern 0 plain, 1 stripes, 2 hoops, 3 sash, 4 halves, 5 pinstripes
 export const CLUBS = [
   { id: 'ASB', name: 'Ashbury Stags', short: 'Ashbury', ovr: 83, crest: { symbol: '🦌', shape: 'shield', bg: '#0f5a32', fg: '#ffffff' }, home: ['#0f6b3a', '#ffffff', '#0f6b3a', '#ffffff', 0], away: ['#f2f2ee', '#0f6b3a', '#f2f2ee', '#0f6b3a', 5], stadium: 'The Antlers', cap: 26000, style: 0.6 },
   { id: 'EPM', name: 'Eastport Mariners', short: 'Eastport', ovr: 82, crest: { symbol: '⚓', shape: 'circle', bg: '#0d2a52', fg: '#8fd0f5' }, home: ['#0d2a52', '#0d2a52', '#0d2a52', '#8fd0f5', 2], away: ['#8fd0f5', '#0d2a52', '#8fd0f5', '#0d2a52', 0], stadium: 'The Quayside', cap: 31000, style: 0.75 },

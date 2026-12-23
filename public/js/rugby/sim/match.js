@@ -1159,13 +1159,16 @@ export class Match {
       return;
     }
     if (g.phase === 'run') {
-      const runT = 0.9;
-      const u = Math.min(1, g.t / runT);
-      k.pos.x = g.x - Math.sin(g.heading) * 4.5 * (1 - u) - Math.sin(g.heading) * 0.5 * u;
-      k.pos.z = g.z - Math.cos(g.heading) * 4.5 * (1 - u) - Math.cos(g.heading) * 0.5 * u;
-      k.facing = g.heading;
+      const runT = 1.3;
+      const u = Math.min(1, g.t / runT), e = u * u * (3 - 2 * u) * 0.35 + u * 0.65;
+      const ox = k.pos.x, oz = k.pos.z;
+      k.pos.x = g.x - Math.sin(g.heading) * (4.5 - 4.0 * e);
+      k.pos.z = g.z - Math.cos(g.heading) * (4.5 - 4.0 * e);
+      k.vel.x = (k.pos.x - ox) / dt; k.vel.z = (k.pos.z - oz) / dt;
+      k.facing = g.heading; k.face = g.heading;
+      if (g.t >= runT - CONTACT.place && !(k.act && k.act.k === ACT.kick)) k.act = { k: ACT.kick, t: 0, busy: true, kind: KICK.place, dur: 1.6 };
       if (g.t >= runT) {
-        k.act = { k: ACT.kick, t: CONTACT.place, busy: true, kind: KICK.place, dur: 1.4 };
+        k.vel.x = k.vel.z = 0;
         const v0 = 13 + g.power * 21;
         const el = 0.56;
         const hd = g.heading + g.acc * 0.06;
@@ -1200,7 +1203,7 @@ export class Match {
       }
     }
   }
-  goalKickGo(g) { g.phase = 'run'; g.t = 0; g.kicker.act = { k: ACT.kick, t: 0, busy: true, kind: KICK.place, dur: 2.2, run: true }; }
+  goalKickGo(g) { g.phase = 'run'; g.t = 0; g.kicker.act = null; }
 
   // ---------------- rucks ----------------
   startRuck(c) {
@@ -1637,7 +1640,7 @@ export class Match {
       });
     }
     this.ball.holder = null; this.ball.state = 'set';
-    this.ball.place(mk.x, zs * (HW + 0.7), 1.2);
+    this.ball.place(mk.x, zs * (HW + 0.75), 2.25);
     this.poss = side;
     T.stats.lineouts++;
     this.ev('lineout', { side, x: mk.x, zs });
@@ -1655,6 +1658,7 @@ export class Match {
     lo.t += dt;
     const T = this.teams[lo.side], O = T.opp;
     const hk = lo.hooker;
+    if (hk && hk.act && hk.act.k === ACT.throwin && !hk.act.thrown) hk.act.t = Math.min(hk.act.t, 0.25);
     if (lo.phase === 'call') {
       // the throwing side calls a jumper; the other side picks one to contest
       const ht = this.sideHuman(T.side), hd = this.sideHuman(O.side);
@@ -1690,7 +1694,7 @@ export class Match {
         const i = L.indexOf(j);
         for (const q of [L[i - 1], L[i + 1]]) if (q) q.act = { k: ACT.lift, t: 0, busy: true, j: j.idx };
       }
-      const from = { x: lo.x, y: 1.9, z: lo.zs * (HW + 0.4) };
+      const from = { x: lo.x, y: 2.25, z: lo.zs * (HW + 0.75) };
       const tz = lo.jumper.pos.z, dz = tz - from.z, tt = 0.55 + Math.abs(dz) * 0.035;
       lo.flight = { from, to: { x: lo.x + lo.throwQ * 0.6, y: 3.1, z: tz }, T: tt };
       this.ball.state = 'set';
@@ -1936,7 +1940,9 @@ export class Match {
     out.derive();
     out.stamina = 1;
     out.st = { carries: 0, metres: 0, tackles: 0, missed: 0, passes: 0, tries: 0, kicks: 0, breaks: 0, offloads: 0, turnovers: 0, pens: 0, points: 0, mins: 0, rating: 6 };
-    this.ev('sub', { side: T.side, idx: out.idx, off: `${old.first} ${old.last}`, on: `${b.d.first} ${b.d.last}`, num: b.num });
+    const d = b.d;
+    const look = { first: d.first, last: d.last, height: d.height, weight: d.weight, skin: d.skin, hair: d.hair, hairStyle: d.hairStyle, beard: d.beard };
+    this.ev('sub', { side: T.side, idx: out.idx, off: `${old.first} ${old.last}`, on: `${d.first} ${d.last}`, num: b.num, rec: look });
     return true;
   }
 
@@ -1988,6 +1994,7 @@ function actAux(a, p) {
     case ACT.maul: return (a.own ? 1 : 0) + (a.carrier ? 2 : 0);
     case ACT.tackle: return a.dom ? 1 : 0;
     case ACT.step: return a.side > 0 ? 1 : 2;
+    case ACT.tackled: return a.push < 0 ? 1 : 0;
     case ACT.celebrate: return a.scorer ? 1 : 0;
     default: return 0;
   }
