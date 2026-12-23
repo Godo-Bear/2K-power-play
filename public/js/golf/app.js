@@ -41,7 +41,7 @@ export const crestOf = (c) => `<span class="g-crest" style="--c:${THEMES[c.theme
 export function createGolf(ctx) {
   const stored = load(PREFS_KEY, {}) || {};
   const prefs = {
-    course: 0, holes: '18', opp: 1, format: 'stroke', assist: 'full', diff: 'pro', wind: 1, stimp: 11.5, gallery: true, day: 0,
+    course: 0, holes: '18', opp: 1, format: 'stroke', assist: 'full', diff: 'amateur', swing: 'hold', camStyle: 'follow', wind: 1, stimp: 11.5, gallery: true, day: 0,
     ...(stored.prefs || {}),
   };
   const defMe = { name: 'You', country: 'USA', look: { skin: '#e0ac69', hair: '#2b1b10', hairStyle: 3, beard: 0, height: 1.82 }, outfit: { shirt: '#1f6fd1', pants: '#2b2f38', trim: '#ffffff', pattern: 0, patternColor: '#ffffff', shoe: '#f4f4f4', sole: '#e6e6e6', belt: '#111111', sock: '#f0f0f0' } };
@@ -244,11 +244,13 @@ export function createGolf(ctx) {
           <p class="hint" style="margin-top:12px">Pin positions</p>${seg('day', [[0, 'Thursday'], [1, 'Friday'], [2, 'Saturday'], [3, 'Sunday']], prefs.day)}
         </div>
         <div><h3>Difficulty</h3>
-          <p class="hint">Swing meter</p>${seg('diff', [['amateur', 'Amateur'], ['pro', 'Pro'], ['legend', 'Legend']], prefs.diff)}
+          <p class="hint">Swing</p>${seg('swing', [['hold', 'Hold & let go (easy)'], ['classic', 'Classic 3-press']], prefs.swing || 'hold')}
+          <p class="hint" style="margin-top:12px">Skill level</p>${seg('diff', [['amateur', 'Amateur'], ['pro', 'Pro'], ['legend', 'Legend']], prefs.diff)}
           <p class="hint" style="margin-top:12px">Assists</p>${seg('assist', [['full', 'Full (aim + arc)'], ['partial', 'Partial'], ['pro', 'None']], prefs.assist)}
           <p class="hint" style="margin-top:12px">Wind</p>${seg('wind', [[0, 'Calm'], [0.6, 'Light'], [1, 'Normal'], [1.5, 'Strong']], prefs.wind)}
           <p class="hint" style="margin-top:12px">Green speed</p>${seg('stimp', [[10, 'Slow'], [11.5, 'Tour'], [13, 'Major']], prefs.stimp)}
           <p class="hint" style="margin-top:12px">Spectators</p>${seg('gallery', [[true, 'On'], [false, 'Off']], prefs.gallery)}
+          <p class="hint" style="margin-top:12px">Shot camera</p>${seg('camStyle', [['follow', 'Follow the ball'], ['tv', 'TV (waits at the landing)']], prefs.camStyle || 'follow')}
         </div>
       </div>
       <div class="soc-row end"><button type="button" class="soc-btn" id="gCtl">Controls</button><button type="button" class="soc-btn primary" data-done>Done</button></div>`;
@@ -261,7 +263,7 @@ export function createGolf(ctx) {
   let ctlTable = null;
   function openControls(back) {
     page('Controls', `<div class="g-ctlwrap"></div>
-      <h3 style="margin-top:14px">Touch</h3><p class="hint">Drag to aim, tap the club name to change club, and tap SWING three times: start, power, strike.</p>
+      <h3 style="margin-top:14px">Touch</h3><p class="hint">Drag to aim and tap ‹ › to change club. Hold SWING and let go at the gold line (with the classic meter: tap SWING three times — start, power, strike).</p>
       <div class="soc-row end"><button type="button" class="soc-btn primary" data-done>Done</button></div>`, () => { if (ctlTable) { ctlTable.dispose(); ctlTable = null; } (back || openHub)(); }, (el) => {
       if (ctlTable) ctlTable.dispose();
       ctlTable = controlsTable(el.querySelector('.g-ctlwrap'));
@@ -381,7 +383,7 @@ export function createGolf(ctx) {
         resolve(val);
       };
       runner = new GolfRunner({ renderer: ctx.renderer, envTex: ctx.envTex, lite: lite(), shadows: gfx() !== 'low' }, {
-        assist: prefs.assist, diff: prefs.diff, windScale: prefs.wind, stimp: prefs.stimp, gallery: prefs.gallery ? 1 : 0, day: prefs.day,
+        assist: prefs.assist, diff: prefs.diff, swing: prefs.swing || 'hold', camStyle: prefs.camStyle || 'follow', windScale: prefs.wind, stimp: prefs.stimp, gallery: prefs.gallery ? 1 : 0, day: prefs.day,
         ...cfg,
         onEnd: (result, Rd) => done({ result, Rd }),
         onQuit: (Rd) => done(cfg.keepOnQuit ? { quit: true, Rd } : null),

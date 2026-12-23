@@ -36,6 +36,7 @@ export class GolfHud {
       <div class="g-meter"><div class="g-track"><i class="g-over"></i><i class="g-zone"></i><i class="g-full"></i><i class="g-tick"></i><i class="g-pin"></i><i class="g-fill"></i><i class="g-mark"></i><i class="g-pmark"></i></div><div class="g-mlabel"></div></div>
       <div class="g-banner"><b></b><span></span></div>
       <div class="g-help"></div>
+      <div class="g-coach"></div>
       <div class="g-touch">
         <button type="button" class="g-tb" data-act="view" aria-label="Change view">👁</button>
         <button type="button" class="g-tb" data-act="card" aria-label="Scorecard">▤</button>
@@ -59,7 +60,11 @@ export class GolfHud {
     });
     // the swing button reacts on touch-down, not on release, so the meter's timing is honest
     const sw = this.$('.g-swing');
-    sw.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.onAct) this.onAct('swingDown'); });
+    sw.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); try { sw.setPointerCapture(e.pointerId); } catch { /* not capturable */ } if (this.onAct) this.onAct('swingDown'); });
+    // the hold swing lets go when the finger (or mouse button) comes up
+    const up = (e) => { e.preventDefault(); if (this.onAct) this.onAct('swingUp'); };
+    sw.addEventListener('pointerup', up);
+    sw.addEventListener('pointercancel', up);
     sw.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
   }
   dispose() { this.el.remove(); }
@@ -133,6 +138,7 @@ export class GolfHud {
     if (m.pin != null) pin.style.left = `${ux(Math.min(1.1, m.pin))}%`;
     this.$('.g-mlabel').textContent = m.label || '';
     t.dataset.phase = m.phase;
+    t.dataset.style = m.style || 'classic';
   }
   banner(title, sub = '', kind = '', dur = 2.2) {
     const b = this.$('.g-banner');
@@ -141,6 +147,15 @@ export class GolfHud {
     b.className = 'g-banner show ' + kind;
     clearTimeout(this.bannerTo);
     if (dur > 0) this.bannerTo = setTimeout(() => b.classList.remove('show'), dur * 1000);
+  }
+  // the how-to card: { title, steps: [[keys, text]] } or null to hide it. It goes by itself after a while.
+  coach(c) {
+    const el = this.$('.g-coach');
+    clearTimeout(this.coachTo);
+    if (!c) { el.classList.remove('show'); return; }
+    el.innerHTML = `<b>${esc(c.title)}</b>${c.steps.map(([k, t], i) => `<div><i>${i + 1}</i><kbd>${esc(k)}</kbd><span>${esc(t)}</span></div>`).join('')}`;
+    el.classList.add('show');
+    this.coachTo = setTimeout(() => el.classList.remove('show'), 14000);
   }
   hideBanner() { this.$('.g-banner').classList.remove('show'); }
   help(text) { this.$('.g-help').innerHTML = text; }

@@ -661,6 +661,18 @@ export class GolfView {
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, emissive: 0x222222 }));
     this.ball.castShadow = true;
     this.scene.add(this.ball);
+    // a soft glow round the ball in flight, so it can be followed against the sky and the trees (it keeps about the same
+    // size on screen however far away the ball is)
+    const gcv = document.createElement('canvas'); gcv.width = gcv.height = 64;
+    const gg = gcv.getContext('2d'), grd = gg.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,255,255,0.95)'); grd.addColorStop(0.22, 'rgba(255,255,255,0.75)'); grd.addColorStop(0.5, 'rgba(255,246,200,0.22)'); grd.addColorStop(1, 'rgba(255,246,200,0)');
+    gg.fillStyle = grd; gg.fillRect(0, 0, 64, 64);
+    const gtex = new THREE.CanvasTexture(gcv);
+    this.ballGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: gtex, transparent: true, depthWrite: false, depthTest: true, toneMapped: false }));
+    this.ballGlow.renderOrder = 5;
+    this.ballGlow.visible = false;
+    this.glowOn = false;
+    this.scene.add(this.ballGlow);
     // a wooden tee for the tee shot, and the other players' balls (a coin marks one on the green)
     this.teePeg = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.0025, 0.05, 8).translate(0, -0.025, 0), new THREE.MeshStandardMaterial({ color: 0xf4efe2, roughness: 0.6 }));
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.0095, 0.006, 10).translate(0, 0.003, 0), this.teePeg.material);
@@ -831,6 +843,32 @@ export class GolfView {
     }
     return out;
   }
+  // the glow round the ball (on while it flies)
+  setBallGlow(on) { this.glowOn = !!on; }
+  // is the view from a to b clear of tree trunks and leaves? (a and b are { x, y, z })
+  lineClear(a, b) {
+    const H = this.H;
+    if (!H) return true;
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
+    const seen = new Set();
+    const n = Math.max(1, Math.ceil(Math.sqrt(L2) / 6));
+    for (let k = 0; k <= n; k++) {
+      const px = a.x + dx * (k / n), pz = a.z + dz * (k / n);
+      for (const ox of [-6, 0, 6]) for (const oz of [-6, 0, 6]) for (const i of H.treesNear(px + ox, pz + oz)) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        const t = H.trees[i];
+        const u = clamp(((t.x - a.x) * dx + (t.z - a.z) * dz) / L2, 0, 1);
+        if (u > 0.97) continue;                                  // a tree right by the ball itself doesn't block it
+        const cx = a.x + dx * u, cz = a.z + dz * u, cy = a.y + (b.y - a.y) * u;
+        const d = Math.hypot(t.x - cx, t.z - cz);
+        if (d < (t.tr || 0.25) + 0.35 && cy < t.y + t.h) return false;   // the trunk
+        const low = t.y + Math.max(0.4, t.cy - t.r * 0.9), top = t.y + t.h;
+        if (d < t.r * 0.85 && cy > low && cy < top) return false;          // the leaves
+      }
+    }
+    return true;
+  }
   // how open the ground is around (x, z): the distance to the nearest tree (up to 30 m)
   treeGap(x, z) {
     const H = this.H;
@@ -967,7 +1005,9 @@ export class GolfView {
     }
     // the ball stays a visible dot from far away
     const d = this.camera.position.distanceTo(this.ball.position);
-    this.ball.scale.setScalar(Math.max(1, d / 24));
+    this.ball.scale.setScalar(Math.max(1, d / (this.glowOn ? 12 : 24)));
+    this.ballGlow.visible = this.glowOn && this.ball.visible;
+    if (this.ballGlow.visible) { this.ballGlow.position.copy(this.ball.position); this.ballGlow.scale.setScalar(Math.max(0.12, d * 0.028)); }
   }
   render() { this.renderer.render(this.scene, this.camera); }
   dispose() { this.unloadHole(); }

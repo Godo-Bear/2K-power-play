@@ -306,7 +306,7 @@ export class Match {
             const rel = (ch.vel.x - car.vel.x) * (car.pos.x - ch.pos.x) + (ch.vel.z - car.vel.z) * (car.pos.z - ch.pos.z);
             if (rel > 0.5 && (this.time - (car.bumpT || -9)) > 0.6 && !ch.busy) {
               car.bumpT = this.time;
-              const lose = 0.06 + (ch.strength - car.strength) * 0.3 + (car.shield ? -0.1 : 0) + (ch.speed > 5 ? 0.06 : 0);
+              const lose = 0.06 + (ch.strength - car.strength) * 0.3 + (car.shield ? -0.1 : 0) + (ch.speed > 5 ? 0.06 : 0) - this.carryHelp(car) * 0.4;
               if (this.r() < lose) {
                 // from behind at speed it is a foul; otherwise a fair shoulder charge
                 const behind = Math.cos(wrapA(car.facing - Math.atan2(car.pos.x - ch.pos.x, car.pos.z - ch.pos.z))) > 0.6;
@@ -499,7 +499,7 @@ export class Match {
     const kind = a.kind, d = a.data || {};
     const mine = b.owner === p || b.held === p || (kind === 'volley' && hyp(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 1.4);
     if (!mine) return;          // the ball was taken off him during the wind-up
-    const cpu = p.team.cpu ? p.team.diff.err : 1;
+    const cpu = p.team.cpu ? p.team.diff.err : this.humanErr();
     const pressure = this.pressureOn(p);
     const off = d.off || 0;
     const pas = p.d.att.pas / 99, sho = p.d.att.sho / 99;
@@ -603,6 +603,10 @@ export class Match {
     return { x: Math.sin(a) * Math.cos(elev) * v, y: Math.sin(elev) * v, z: Math.cos(a) * Math.cos(elev) * v };
   }
 
+  // The assists' help to a human on the ball against the computer's tackles (a smaller chance to lose it)
+  carryHelp(car) { if (car.human == null || car.human < 0) return 0; const a = this.o.assist == null ? 2 : this.o.assist; return a > 1 ? 0.14 : a > 0 ? 0.06 : 0; }
+  // How much a human side's kicks miss by: less with the assists on
+  humanErr() { const a = this.o.assist == null ? 2 : this.o.assist; return a > 1 ? 0.72 : a > 0 ? 0.86 : 1; }
   // A shot: aimed at a spot in the goal (d.aim = { z, y } in the goal mouth), with the shooter's error
   shotVel(p, kind, d, cpu, pressure, sho) {
     const b = this.ball, team = p.team;
@@ -621,7 +625,8 @@ export class Match {
     if (kind === 'finesse') err *= 0.78;
     if (kind === 'volley') err *= 1.35;
     if (kind === 'penalty') err = 0.22 + (1 - sho) * 0.35;
-    if (power > 0.86) { ty += (power - 0.86) * (kind === 'penalty' ? 4.5 : 6); err *= 1 + (power - 0.86) * 2; }
+    const easy = !p.team.cpu && (this.o.assist == null || this.o.assist > 1);
+    if (power > 0.86) { ty += (power - 0.86) * (kind === 'penalty' ? 4.5 : easy ? 3.5 : 6); err *= 1 + (power - 0.86) * (easy ? 1.2 : 2); }
     if (power < 0.25) { ty = Math.min(ty, 0.3); }
     tz += gauss(this.r) * err; ty += gauss(this.r) * err * 0.55;
     ty = Math.max(0.12, ty);
@@ -753,12 +758,14 @@ export class Match {
     const car = b.owner;
     p.st.tackles++; p.team.stats.tackles++;
     if (b.held || b.pos.y > 0.7) { a.missed = true; return; }
-    if (db < 0.75) {
+    const reach = a.assist > 1 ? 0.95 : a.assist ? 0.85 : 0.75;
+    if (db < reach) {
       if (!car || car.team === p.team) { if (!car) this.gainBall(p); return; }
       const behind = Math.cos(wrapA(car.facing - p.facing)) > 0.45;
       const skill = car.act && car.act.k === ACT.skill && car.act.evade;
       const still = car.speed < 1.6 && !car.shield;          // standing on the ball invites the tackle
       let ch = 0.56 + (p.d.att.def - car.d.att.dri) / 99 * 0.75 + (p.jockey ? 0.08 : 0) - (skill ? 0.5 : 0) - (behind ? 0.12 : 0) - (car.shield ? 0.15 : 0) + (still ? 0.2 : 0);
+      ch -= this.carryHelp(car);
       if (p.team.cpu) ch *= 0.85 + p.team.diff.tackle * 0.2;
       if (this.r() < ch) {
         p.st.tackleOk++;

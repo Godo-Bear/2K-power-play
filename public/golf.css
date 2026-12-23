@@ -83,6 +83,24 @@
 .g-pmark { width: 3px; margin-left: -1px; background: rgba(245,200,76,0.95); z-index: 3; }
 .g-mlabel { text-align: center; margin-top: 6px; font: 900 13px var(--display); letter-spacing: .14em; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,0.8); min-height: 16px; }
 .g-meter[data-phase="done"] .g-mlabel { color: var(--gold); }
+/* the hold swing: a bigger prompt, a taller bar, and the gold line marked "let go here" */
+.g-meter[data-style="hold"] .g-track { height: 26px; border-radius: 13px; }
+.g-meter[data-style="hold"] .g-zone { display: none; }
+.g-meter[data-style="hold"] .g-mlabel { font-size: 15px; letter-spacing: .1em; margin-top: 8px; }
+.g-meter[data-style="hold"][data-phase="idle"] .g-mlabel { animation: gPulse 1.6s ease-in-out infinite; }
+.g-meter[data-style="hold"] .g-tick { width: 4px; top: -9px !important; bottom: -9px !important; }
+.g-meter[data-style="hold"] .g-tick::after { content: 'LET GO'; position: absolute; left: 50%; top: -16px; transform: translateX(-50%); font: 900 9px var(--display); letter-spacing: .12em; color: var(--gold); white-space: nowrap; text-shadow: 0 1px 4px rgba(0,0,0,0.9); }
+.g-meter[data-style="hold"][data-phase="up"] .g-fill { background: linear-gradient(90deg, rgba(73,224,138,0.85), rgba(245,200,76,1)); box-shadow: 0 0 14px rgba(245,200,76,0.5); }
+@keyframes gPulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+.g-help b { color: #fff; font-weight: 800; }
+.g-coach { position: absolute; left: max(16px, env(safe-area-inset-left)); top: 142px; width: min(330px, 46vw); padding: 12px 14px; border-radius: 14px; background: rgba(4,10,7,0.78); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 10px 30px rgba(0,0,0,0.4); opacity: 0; transform: translateX(-12px); transition: opacity .35s, transform .35s; pointer-events: none; }
+.g-coach.show { opacity: 1; transform: none; }
+.g-coach > b { display: block; font: 900 14px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin-bottom: 8px; }
+.g-coach div { display: grid; grid-template-columns: 20px auto 1fr; gap: 8px; align-items: center; margin-top: 6px; font-size: 12.5px; line-height: 1.3; color: rgba(255,255,255,0.9); }
+.g-coach i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; background: var(--gold); color: #10140f; font: 900 11px/20px var(--display); text-align: center; }
+.g-coach kbd { font: 800 11px var(--display); padding: 3px 7px; border-radius: 6px; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.25); white-space: nowrap; color: #fff; }
+.g-hud:not([data-mode="aim"]):not([data-mode="putt"]) .g-coach { opacity: 0; }
+.g-help .g-help2 { opacity: .6; }
 
 .g-banner { position: absolute; left: 50%; top: 22%; transform: translate(-50%, -10px); text-align: center; opacity: 0; transition: opacity .3s, transform .3s; pointer-events: none; }
 .g-banner.show { opacity: 1; transform: translate(-50%, 0); }
@@ -95,7 +113,7 @@
 .g-banner.perfect b { font-size: clamp(18px, 2.4vw, 26px); color: var(--fair); }
 
 .g-help { position: absolute; left: 50%; bottom: max(4px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 11px; color: rgba(255,255,255,0.72); text-shadow: 0 1px 3px rgba(0,0,0,0.9); white-space: nowrap; letter-spacing: .03em; }
-.g-hud[data-mode="aim"] .g-help, .g-hud[data-mode="putt"] .g-help { bottom: max(88px, calc(env(safe-area-inset-bottom) + 82px)); }
+.g-hud[data-mode="aim"] .g-help, .g-hud[data-mode="putt"] .g-help { bottom: max(104px, calc(env(safe-area-inset-bottom) + 98px)); }
 
 .g-touch { display: none; position: absolute; right: max(160px, calc(env(safe-area-inset-right) + 160px)); bottom: max(16px, env(safe-area-inset-bottom)); gap: 10px; align-items: flex-end; }
 .g-hud.touch .g-touch { display: flex; }

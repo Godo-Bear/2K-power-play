@@ -10,9 +10,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { P } from './sim/core.js';
 import { BOARD_X, BOARD_Z, BOARD_H } from './sim/ball.js';
 
-const L = P.HALF_L, W = P.HALF_W;
+// The pitch and the bowl's size: a football pitch, or a rugby pitch with its in-goals (set by buildStadium)
+let SPORT = 'soccer';
+let L = P.HALF_L, W = P.HALF_W;                 // goal lines (try lines) and touchlines
+let BX = BOARD_X, BZ = BOARD_Z;                 // the advertising boards
+let X0 = BX + 3, Z0 = BZ + 3;                   // the front of the stands
 const LINE = 0.12;                              // line width (the laws allow up to 12 cm)
-const X0 = BOARD_X + 3, Z0 = BOARD_Z + 3;      // the front of the stands
+const RUGBY = { L: 50, DEAD: 60, W: 35, L22: 28, L10: 10, POST_HALF: 2.8, BAR_H: 3.0, POST_H: 15 };
 const SEAT = 0.5;                               // seat width
 
 // The bowl's tiers: d0 how far back from the stand front a tier starts, its rows (depth rd, rising rise each) and the
@@ -107,6 +111,39 @@ function markings() {
       g.push(lineXZ(s * (L - 9.15), sz * W, s * (L - 9.15), sz * (W - 0.3), 0.1));
     }
   }
+  return mergeGeometries(g);
+}
+
+// A rugby pitch: touch and touch-in-goal lines, dead-ball lines, try lines, the 22s and halfway (solid), the 10 m lines
+// (broken), and the broken 5 m and 15 m lines with their dashes
+function rugbyMarkings() {
+  const g = [], D = RUGBY.DEAD;
+  const dashes = (x0, z0, x1, z1, on = 1, off = 1.5) => {
+    const len = Math.hypot(x1 - x0, z1 - z0), ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+    for (let t = 0; t < len - 0.01; t += on + off) { const t1 = Math.min(len, t + on); g.push(lineXZ(x0 + ux * t, z0 + uz * t, x0 + ux * t1, z0 + uz * t1)); }
+  };
+  g.push(lineXZ(-D, -W, D, -W), lineXZ(-D, W, D, W));
+  for (const s of [-1, 1]) {
+    g.push(lineXZ(s * D, -W - LINE / 2, s * D, W + LINE / 2));             // dead-ball line
+    g.push(lineXZ(s * L, -W - LINE / 2, s * L, W + LINE / 2));             // try line
+    g.push(lineXZ(s * RUGBY.L22, -W, s * RUGBY.L22, W));                   // 22
+    dashes(s * RUGBY.L10, -W, s * RUGBY.L10, W, 1.2, 1.3);                 // 10 m line
+    dashes(s * (L - 5), -W + 5, s * (L - 5), W - 5, 1, 4);                 // 5 m line
+    for (const sz of [-1, 1]) {
+      // the 5 m and 15 m lines in from touch: dashes across each line they meet
+      for (const zz of [5, 15]) {
+        const z = sz * (W - zz);
+        for (const x of [s * (L - 5), s * RUGBY.L22, s * RUGBY.L10]) g.push(lineXZ(x - 0.5, z, x + 0.5, z));
+        dashes(s * (L - 5), z, s * (RUGBY.L22 + 1), z, 1, 4);
+        dashes(s * (RUGBY.L22 - 1), z, s * (RUGBY.L10 + 1), z, 1, 4);
+      }
+      // the 5 m dash on the try line's side of the 5 m line, and where the 15 m line meets the try line
+      g.push(lineXZ(s * L, sz * (W - 15), s * (L - 0.5), sz * (W - 15)));
+    }
+  }
+  g.push(lineXZ(0, -W, 0, W));
+  g.push(lineXZ(-0.25, 0, 0.25, 0, 0.12));                                 // the centre mark
+  for (const sz of [-1, 1]) for (const zz of [5, 15]) { const z = sz * (W - zz); g.push(lineXZ(-0.5, z, 0.5, z)); }
   return mergeGeometries(g);
 }
 
@@ -355,14 +392,22 @@ void main() {
 
 // ---------- The bowl: a path round the stands at any depth behind their front ----------
 // Eight pieces: the four straight sides and the four curved corners. pt() gives a point on a piece at depth d.
-const PIECES = [
-  { k: 'N', A: X0 }, { k: 'C', cx: X0, cz: Z0, a0: Math.PI / 2, a1: 0 },
-  { k: 'E', A: Z0 }, { k: 'C', cx: X0, cz: -Z0, a0: 0, a1: -Math.PI / 2 },
-  { k: 'S', A: X0 }, { k: 'C', cx: -X0, cz: -Z0, a0: -Math.PI / 2, a1: -Math.PI },
-  { k: 'W', A: Z0 }, { k: 'C', cx: -X0, cz: Z0, a0: Math.PI, a1: Math.PI / 2 },
-];
-// along-coordinates of a straight at its start and end (x for N/S, z for E/W)
-const SPAN = { N: [-X0, X0], E: [Z0, -Z0], S: [X0, -X0], W: [-Z0, Z0] };
+let PIECES, SPAN;
+function setDims(sport) {
+  SPORT = sport === 'rugby' ? 'rugby' : 'soccer';
+  if (SPORT === 'rugby') { L = RUGBY.L; W = RUGBY.W; BX = RUGBY.DEAD + 4.5; BZ = RUGBY.W + 5; }
+  else { L = P.HALF_L; W = P.HALF_W; BX = BOARD_X; BZ = BOARD_Z; }
+  X0 = BX + 3; Z0 = BZ + 3;
+  PIECES = [
+    { k: 'N', A: X0 }, { k: 'C', cx: X0, cz: Z0, a0: Math.PI / 2, a1: 0 },
+    { k: 'E', A: Z0 }, { k: 'C', cx: X0, cz: -Z0, a0: 0, a1: -Math.PI / 2 },
+    { k: 'S', A: X0 }, { k: 'C', cx: -X0, cz: -Z0, a0: -Math.PI / 2, a1: -Math.PI },
+    { k: 'W', A: Z0 }, { k: 'C', cx: -X0, cz: Z0, a0: Math.PI, a1: Math.PI / 2 },
+  ];
+  // along-coordinates of a straight at its start and end (x for N/S, z for E/W)
+  SPAN = { N: [-X0, X0], E: [Z0, -Z0], S: [X0, -X0], W: [-Z0, Z0] };
+}
+setDims('soccer');
 function pt(pc, d, t) {
   switch (pc.k) {
     case 'N': return [-X0 + 2 * X0 * t, Z0 + d, 0, 1];
@@ -421,7 +466,41 @@ function ringFlat(B, y, d0, d1, under = false, sub = 10) {
 
 // ---------- The build ----------
 // o: { lite, time: 'night'|'day', home: club, away: club, homeKit, awayKit }
+// Rugby posts: two uprights 5.6 m apart with the crossbar at 3 m, and thick pads round their feet in the home colours
+function buildPosts(root, postMat, club, cA, cB) {
+  const padTex = canvasTex(256, 512, (g, w, h) => {
+    g.fillStyle = cA; g.fillRect(0, 0, w, h);
+    g.fillStyle = cB; g.fillRect(0, h * 0.78, w, h * 0.06); g.fillRect(0, h * 0.1, w, h * 0.04);
+    g.save(); g.translate(w / 2, h * 0.46); g.rotate(-Math.PI / 2);
+    g.fillStyle = cB; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const name = (club.short || club.name || 'HOME').toUpperCase();
+    fitText(g, name, h * 0.62, 96);
+    g.fillText(name, 0, 4);
+    g.restore();
+  });
+  const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.75 });
+  const r = 0.085, H = RUGBY.POST_H;
+  for (const s of [-1, 1]) {
+    const parts = [];
+    for (const zz of [-1, 1]) { const c = new THREE.CylinderGeometry(r * 0.8, r, H, 14); c.translate(0, H / 2, zz * RUGBY.POST_HALF); parts.push(c); }
+    const bar = new THREE.CylinderGeometry(r * 0.9, r * 0.9, 2 * RUGBY.POST_HALF, 14); bar.rotateX(Math.PI / 2); bar.translate(0, RUGBY.BAR_H, 0); parts.push(bar);
+    const posts = new THREE.Mesh(mergeGeometries(parts), postMat);
+    posts.position.x = s * L;
+    posts.castShadow = true;
+    root.add(posts);
+    for (const zz of [-1, 1]) {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.1, 0.62), padMat);
+      pad.position.set(s * L + s * 0.06, 1.05, zz * RUGBY.POST_HALF);
+      pad.rotation.y = s > 0 ? Math.PI : 0;
+      pad.castShadow = true;
+      root.add(pad);
+    }
+  }
+}
+
 export function buildStadium(scene, o = {}) {
+  setDims(o.sport);
+  const rugby = SPORT === 'rugby';
   const lite = !!o.lite;
   const night = o.time !== 'day';
   const homeClub = o.home || { id: 'HOM', name: 'Home', home: o.homeKit || ['#c8102e', '#ffffff', '#c8102e', '#ffffff', 0], crest: { symbol: '★' }, stadium: 'The Stadium' };
@@ -463,7 +542,7 @@ export function buildStadium(scene, o = {}) {
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
   const sc = key.shadow.camera;
-  sc.left = -62; sc.right = 62; sc.top = 46; sc.bottom = -46; sc.near = 20; sc.far = 160;
+  sc.left = -(BX + 3); sc.right = BX + 3; sc.top = BZ + 6; sc.bottom = -(BZ + 6); sc.near = 20; sc.far = 170;
   key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03;
   key.target.position.set(0, 0, 0);
   root.add(key, key.target);
@@ -483,7 +562,7 @@ export function buildStadium(scene, o = {}) {
   // Grass: mown in stripes (a little lighter or darker as you look along or against the cut), a fine grain, big soft
   // patches of colour and some wear in the goalmouths
   const grassMap = grassTexture();
-  const GX = 2 * BOARD_X + 1, GZ = 2 * BOARD_Z + 1;
+  const GX = 2 * BX + 1, GZ = 2 * BZ + 1;
   grassMap.repeat.set(GX / 2.6, GZ / 2.6);
   const grassMat = new THREE.MeshStandardMaterial({ color: night ? 0x3d802f : 0x40862f, roughness: 0.93, metalness: 0, map: grassMap });
   grassMat.onBeforeCompile = (sh) => {
@@ -495,18 +574,22 @@ export function buildStadium(scene, o = {}) {
       float gSq(float f) { float w = max(fwidth(f), 1e-4); return clamp((abs(fract(f) - 0.5) - 0.25) / w + 0.5, 0.0, 1.0); }
       void main() {`).replace('#include <map_fragment>', `#include <map_fragment>
       vec3 gV = normalize(cameraPosition - vW);
-      float inside = step(abs(vW.x), ${(L + 2.5).toFixed(2)}) * step(abs(vW.z), ${(W + 2.5).toFixed(2)});
-      float band = gSq((vW.x + ${L.toFixed(2)}) / 10.5);
+      float inside = step(abs(vW.x), ${((rugby ? RUGBY.DEAD : L) + 2.5).toFixed(2)}) * step(abs(vW.z), ${(W + 2.5).toFixed(2)});
+      float band = gSq((vW.x + ${(rugby ? RUGBY.DEAD : L).toFixed(2)}) / ${rugby ? '10.0' : '10.5'});
       float crossB = gSq((vW.z + ${W.toFixed(2)}) / 13.6);
       float k = 0.055 + 0.07 * abs(gV.z);
       float shade = 1.0 - k * band - 0.022 * crossB;
       float nz = gNoise(vW.xz * 0.09) * 0.55 + gNoise(vW.xz * 0.37) * 0.3 + gNoise(vW.xz * 1.9) * 0.15;
       shade *= 0.93 + nz * 0.13;
       diffuseColor.rgb *= mix(0.9 * (0.95 + nz * 0.1), shade, inside);
-      // wear: the goalmouths, the spots and the centre
+      ${rugby ? `// wear: the scrum and maul ground in front of the posts, the lineout lanes and the centre spot
+      float wear = exp(-pow((abs(vW.x) - ${(L - 6).toFixed(2)}) / 4.0, 2.0) - pow(vW.z / 9.0, 2.0)) * 0.32
+        + exp(-pow((abs(vW.z) - ${(W - 8).toFixed(2)}) / 2.4, 2.0)) * exp(-pow(vW.x / 40.0, 2.0)) * 0.18
+        + exp(-pow((abs(vW.x) - ${(L - 0.5).toFixed(2)}) / 1.2, 2.0) - pow(vW.z / 6.0, 2.0)) * 0.3
+        + exp(-dot(vW.xz, vW.xz) / 2.0) * 0.2;` : `// wear: the goalmouths, the spots and the centre
       float wear = exp(-pow((abs(vW.x) - ${(L - 2.2).toFixed(2)}) / 2.6, 2.0) - pow(vW.z / 3.6, 2.0)) * 0.5
         + exp(-pow((abs(vW.x) - ${(L - P.SPOT).toFixed(2)}) / 0.7, 2.0) - pow(vW.z / 0.7, 2.0)) * 0.35
-        + exp(-dot(vW.xz, vW.xz) / 2.5) * 0.22;
+        + exp(-dot(vW.xz, vW.xz) / 2.5) * 0.22;`}
       wear *= 0.65 + nz * 0.7;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.3, 0.16) * (0.85 + nz * 0.3), clamp(wear, 0.0, 0.55));`);
   };
@@ -518,15 +601,16 @@ export function buildStadium(scene, o = {}) {
 
   // Markings
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xeef1ec, roughness: 0.88, emissive: 0x222222, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const lines = new THREE.Mesh(markings(), lineMat);
+  const lines = new THREE.Mesh(rugby ? rugbyMarkings() : markings(), lineMat);
   lines.receiveShadow = true;
   root.add(lines);
 
   // Goals
   const postMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.1 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0xbfc4c8, roughness: 0.5, metalness: 0.3 });
-  const netTex = netTexture();
-  for (const s of [-1, 1]) {
+  const netTex = rugby ? null : netTexture();
+  if (rugby) buildPosts(root, postMat, homeClub, homeA, homeB);
+  for (const s of rugby ? [] : [-1, 1]) {
     const g = new THREE.Group();
     g.position.x = s * L;
     const parts = [];
@@ -589,13 +673,21 @@ export function buildStadium(scene, o = {}) {
   const poleMat = new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.5 });
   const flagTex = canvasTex(64, 48, (g, w, h) => { g.fillStyle = homeA; g.fillRect(0, 0, w, h); g.fillStyle = homeB; g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.lineTo(w, h); g.closePath(); g.fill(); });
   const flagMat = new THREE.MeshStandardMaterial({ map: flagTex, roughness: 0.8, side: THREE.DoubleSide });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.55, 8), poleMat);
-    pole.position.set(sx * L, 0.775, sz * W);
+  // rugby: fourteen padded flags, at the ends of the try lines and dead-ball lines and level with the 22s and halfway
+  const flagAt = rugby ? [] : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([sx, sz]) => [sx * L, sz * W]);
+  if (rugby) {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) flagAt.push([sx * L, sz * W], [sx * RUGBY.DEAD, sz * W], [sx * RUGBY.L22, sz * (W + 2)]);
+    for (const sz of [-1, 1]) flagAt.push([0, sz * (W + 2)]);
+  }
+  for (const [fx, fz] of flagAt) {
+    const sx = Math.sign(fx) || 1, sz = Math.sign(fz);
+    const pole = new THREE.Mesh(rugby ? new THREE.CylinderGeometry(0.06, 0.07, 1.4, 10) : new THREE.CylinderGeometry(0.018, 0.018, 1.55, 8), rugby ? flagMat : poleMat);
+    pole.position.set(fx, rugby ? 0.7 : 0.775, fz);
     pole.castShadow = true;
     const flagG = new THREE.PlaneGeometry(0.42, 0.3, 6, 1); flagG.translate(0.21, 0, 0);
     const flag = new THREE.Mesh(flagG, flagMat);
-    flag.position.set(sx * L, 1.4, sz * W);
+    flag.position.set(fx, rugby ? 1.25 : 1.4, fz);
+    if (rugby) flag.scale.setScalar(0.85);
     flag.castShadow = true;
     root.add(pole, flag);
     S.flags.push(flag);
@@ -605,7 +697,7 @@ export function buildStadium(scene, o = {}) {
   const segs = [];
   const sp = SPONSORS.slice().sort(() => R() - 0.5);
   segs.push({ t: (homeClub.name || 'HOME').toUpperCase(), bg: homeA, fg: homeB }, sp[0], { t: '2K POWER PLAY', bg: '#05070c', fg: '#35f0ff' }, sp[1], sp[2],
-    { t: (homeClub.stadium || 'MATCHDAY').toUpperCase(), bg: homeB, fg: homeA }, sp[3], { t: 'POWER PLAY LEAGUE', bg: '#1a0b3a', fg: '#ffd21f' }, sp[4], sp[5]);
+    { t: (homeClub.stadium || 'MATCHDAY').toUpperCase(), bg: homeB, fg: homeA }, sp[3], { t: o.league || 'POWER PLAY LEAGUE', bg: '#1a0b3a', fg: '#ffd21f' }, sp[4], sp[5]);
   const boardTex = canvasTex(2048, 64, (g, w, h) => {
     const seg = w / segs.length;
     segs.forEach((m, i) => {
@@ -628,12 +720,12 @@ export function buildStadium(scene, o = {}) {
     boards.push(geo);
   };
   const gap = 6;
-  board(-BOARD_X + gap, BOARD_Z, BOARD_X - gap, BOARD_Z, 0, 1);
-  board(BOARD_X - gap, -BOARD_Z, -BOARD_X + gap, -BOARD_Z, 0, -1);
+  board(-BX + gap, BZ, BX - gap, BZ, 0, 1);
+  board(BX - gap, -BZ, -BX + gap, -BZ, 0, -1);
   for (const s of [-1, 1]) {
-    board(s * BOARD_X, -BOARD_Z + gap, s * BOARD_X, -6, s, 0);
-    board(s * BOARD_X, 6, s * BOARD_X, BOARD_Z - gap, s, 0);
-    board(s * BOARD_X, -5.5, s * BOARD_X, 5.5, s, 0);
+    board(s * BX, -BZ + gap, s * BX, -6, s, 0);
+    board(s * BX, 6, s * BX, BZ - gap, s, 0);
+    board(s * BX, -5.5, s * BX, 5.5, s, 0);
   }
   const boardMesh = new THREE.Mesh(mergeGeometries(boards), boardMat);
   boardMesh.castShadow = !lite;
@@ -824,7 +916,7 @@ export function buildStadium(scene, o = {}) {
   // Dugouts on the near touchline (home on the left), with both benches in them
   const dugMat = new THREE.MeshLambertMaterial({ color: 0x1b1f27 });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x9fc3dd, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.35 });
-  const zc = BOARD_Z + 1.7;
+  const zc = BZ + 1.7;
   const benchSpots = [];
   for (const sx of [-1, 1]) {
     const base = new THREE.Mesh(new THREE.BoxGeometry(11, 0.25, 2.4), dugMat);
@@ -837,7 +929,7 @@ export function buildStadium(scene, o = {}) {
     seats.position.set(sx * 9, 0.47, zc + 0.75);
     root.add(base, roofDg, backDg, seats);
     for (let k = 0; k < 9; k++) benchSpots.push([sx * 9 - 4.6 + k * 1.15, 0.25, zc + 0.6, sx < 0 ? 4 : 5]);
-    benchSpots.push([sx * 9 + 2, 0, BOARD_Z - 1.4, sx < 0 ? 7 : 8]);        // the managers in their technical areas
+    benchSpots.push([sx * 9 + 2, 0, BZ - 1.4, sx < 0 ? 7 : 8]);        // the managers in their technical areas
   }
 
   // ---------- The crowd ----------
@@ -859,8 +951,8 @@ export function buildStadium(scene, o = {}) {
   }
   void frontLen; void sAcc;
   for (let i = 0; i < 5; i++) extras.push([X0 + 0.6 + i * 2.6, topOf(tiers[0], i * 3) + 0.0, -8.5, 2]);
-  for (const s of [-1, 1]) for (let z = 9; z <= 29; z += 2.1) for (const sz of [-1, 1]) extras.push([s * (BOARD_X + 1.0), -0.2, sz * z, 6]);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) extras.push([sx * (BOARD_X + 1.2), 0, sz * (BOARD_Z + 1.2), 2]);
+  for (const s of [-1, 1]) for (let z = 9; z <= 29; z += 2.1) for (const sz of [-1, 1]) extras.push([s * (BX + 1.0), -0.2, sz * z, 6]);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) extras.push([sx * (BX + 1.2), 0, sz * (BZ + 1.2), 2]);
   for (const b of benchSpots) extras.push(b);
 
   const nF = fans.length, nE = extras.length, n = nF + nE;

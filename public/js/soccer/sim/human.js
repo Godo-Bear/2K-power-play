@@ -8,9 +8,14 @@
 //          contain, through = keeper rushes out, jockey = jockey.
 import { P, clamp, hyp, dist, angTo, wrapA, BTN, lerp } from './core.js';
 import { ACT } from './player.js';
-import { possession, headerJump } from './ai.js';
+import { possession, headerJump, timeToBall, meetBall, chase } from './ai.js';
 
 const R = P.BALL_R;
+// How much the game helps the humans (as the big football games do): 2 easy (the default), 1 assisted, 0 manual.
+//   easy:     runs onto passes and loose balls by himself, tracks the carrier goal-side, picks the right team-mate
+//   assisted: runs onto passes, a pull toward loose balls, tackles that go for the ball, smart switching
+//   manual:   none of that
+export const assistOf = (m) => (m.o.assist == null ? 2 : m.o.assist);
 
 export function join(m, slot, side, lockId) {
   const h = { slot, side, player: null, lockTo: lockId ?? null, prev: 0, held: 0, pressed: 0, released: 0, mx: 0, mz: 0, charge: null, switchT: 0, autoT: 0 };
@@ -64,11 +69,13 @@ function take(m, h, p) {
 function bestPlayer(m, h, exclude = null) {
   const t = m.teams[h.side], b = m.ball;
   const target = b.owner ? b.owner.pos : b.pos;
+  const loose = !b.owner && !b.held && assistOf(m) > 0;
   let best = null, bv = Infinity;
   for (const p of t.on) {
     if (p.off || p === exclude || p.isGK) continue;
     if (Object.values(m.hum).some((o) => o !== h && o.player === p)) continue;
-    let v = dist(p.pos, target);
+    // a loose or moving ball: whoever gets there first (in metres at his speed), not just whoever is nearest now
+    let v = loose ? timeToBall(m, p) * 7 : dist(p.pos, target);
     // defending: prefer someone between the ball and our goal
     if (b.owner && b.owner.team !== t) v += Math.sign(t.ownX - target.x) === Math.sign(p.pos.x - target.x) ? -3 : 3;
     if (v < bv) { bv = v; best = p; }
@@ -144,6 +151,21 @@ function autoSwitch(m, h, t, dt) {
   const myD = p ? dist(p.pos, target) : 99;
   // lost the ball, or a loose ball: switch to whoever is much closer
   if (poss !== t.side && !(p && p.busy)) {
+    const as = assistOf(m);
+    if (as > 0 && poss === -1 && !b.held && !h.charge) {
+      // a loose ball: whoever gets to it first, if that is clearly someone else
+      const best = bestPlayer(m, h);
+      if (best && best !== p && timeToBall(m, best) < timeToBall(m, p) - 0.45) { take(m, h, best); h.autoT = 0.5; }
+      return;
+    }
+    if (as > 0 && b.owner && !h.charge) {
+      // defending: the player goal-side and nearest the carrier, once ours is left behind or out of it
+      const best = bestPlayer(m, h);
+      const beaten = p && Math.sign(t.ownX - target.x) !== Math.sign(p.pos.x - target.x) && Math.abs(p.pos.x - target.x) > 2;
+      const gap = beaten ? 2.5 : as > 1 ? 4.5 : 6;
+      if (best && best !== p && dist(best.pos, target) < myD - gap) { take(m, h, best); h.autoT = 0.7; }
+      return;
+    }
     const best = bestPlayer(m, h);
     if (best && best !== p && dist(best.pos, target) < myD - (poss === -1 ? 5 : 7) && !(h.charge)) { take(m, h, best); h.autoT = 0.6; }
   }
@@ -253,7 +275,8 @@ function runDir(t, q) {
 function pickTarget(m, p, dir, kind, crossing) {
   const t = p.team;
   let best = null, bv = Infinity;
-  const cone = kind === 'lob' ? 0.85 : 0.7;
+  const as = assistOf(m);
+  const cone = (kind === 'lob' ? 0.85 : 0.7) + (as > 1 ? 0.45 : as > 0 ? 0.2 : 0);
   for (const q of t.on) {
     if (q === p || q.off) continue;
     if (q.isGK && kind !== 'pass') continue;
@@ -262,10 +285,26 @@ function pickTarget(m, p, dir, kind, crossing) {
     if (crossing && !t.inTheirBox(q.pos.x, q.pos.z)) continue;
     const ang = Math.acos(clamp((dx * dir.x + dz * dir.z) / d, -1, 1));
     if (ang > cone && !crossing) continue;
-    const v = ang * 22 + d * (kind === 'lob' ? 0.2 : 0.42) - (kind === 'through' && t.u(q.pos.x) > t.u(p.pos.x) ? 3 : 0);
+    let v = ang * 22 + d * (kind === 'lob' ? 0.2 : 0.42) - (kind === 'through' && t.u(q.pos.x) > t.u(p.pos.x) ? 3 : 0);
+    // the assist steers away from team-mates with an opponent standing in the way
+    if (as > 0) v += laneBlocked(t, p.pos, q.pos) * (as > 1 ? 9 : 5);
     if (v < bv) { bv = v; best = q; }
   }
   return best;
+}
+// How shut a passing lane is: opponents near the line between two points (0 open, 1 or more blocked)
+function laneBlocked(t, a, b) {
+  const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1;
+  let k = 0;
+  for (const o of t.opp.on) {
+    if (o.off) continue;
+    const u = ((o.pos.x - a.x) * dx + (o.pos.z - a.z) * dz) / L2;
+    if (u < 0.08 || u > 0.95) continue;
+    const ox = a.x + dx * u - o.pos.x, oz = a.z + dz * u - o.pos.z;
+    const off = hyp(ox, oz);
+    if (off < 1.6) k += 1 - off / 1.6;
+  }
+  return k;
 }
 // Where in the goal a shot goes: the stick picks the side, the power the height; no stick: the far post
 function shotAim(m, p, dir, aimed, c) {
@@ -322,11 +361,26 @@ function withoutBall(m, h, p, dt, mag) {
     if (p.queued && m.time - p.queuedT > 1.6) p.queued = null;
     // a high ball coming to him: jump for it
     if (b.pos.y > 1.5) headerJump(m, p);
-    if (coming && mag < 0.12) {
-      // stand still and he waits for it, turning to face it
-      p.face = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
+    if (coming && mag < 0.12 && !p.busy) {
+      // the stick left alone: he runs to meet the pass (assisted), or waits for it facing the ball (manual)
+      if (assistOf(m) > 0) meetBall(m, p);
+      else p.face = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
     }
   } else if (h.charge && h.charge.early) h.charge = null;
+  // a loose ball (nobody's, not a pass to a team-mate): the stick roughly at it pulls him onto it; on easy he goes by himself
+  const as = assistOf(m);
+  // (an opponent's pass on its way: the stick toward it steers him into its path, to cut it out)
+  const poss0 = possession(m);
+  if (as > 0 && !coming && !b.owner && !b.held && !p.busy && poss0 !== t.side) {
+    const d = dist(p.pos, b.pos);
+    const toB = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
+    const stickAt = mag > 0.3 && Math.cos(Math.atan2(h.mx, h.mz) - toB) > 0.6;
+    if (d < 28 && (stickAt || (as > 1 && mag < 0.12 && poss0 === -1))) {
+      const sp = p.wantSp;
+      chase(m, p);
+      if (stickAt) p.wantSp = Math.max(sp, p.wantSp * 0.9);
+    }
+  }
   if (!theirs) {
     // on the ball's team but without it: call for a pass (career) or a through ball
     if (h.lockTo != null && car && car.team === t) {
@@ -343,6 +397,17 @@ function withoutBall(m, h, p, dt, mag) {
   for (const q of t.on) q.ai.contain = false;
   if (down(h, BTN.finesse) && mate) mate.ai.contain = true;
   const dCar = dist(p.pos, car.pos);
+  // easy: with the stick left alone he gets goal-side of the carrier and stays with them (the contain button's job)
+  const autoTrack = as > 1 && mag < 0.12 && dCar < 16 && !down(h, BTN.pass);
+  if (autoTrack && !p.busy) {
+    const gx = t.ownX;
+    const gdx = gx - car.pos.x, gdz = -car.pos.z * 0.5, gd = hyp(gdx, gdz) || 1;
+    const tx = car.pos.x + gdx / gd * 1.6 + car.vel.x * 0.25, tz = car.pos.z + gdz / gd * 1.6 + car.vel.z * 0.25;
+    const dx = tx - p.pos.x, dz = tz - p.pos.z, d = hyp(dx, dz);
+    if (d > 0.25) { p.want.x = dx / d; p.want.z = dz / d; p.wantSp = Math.min(p.top * 0.92, d * 3); }
+    else p.wantSp = 0;
+    if (dCar < 3) { p.jockey = true; p.face = angTo(p.pos, car.pos); }
+  }
   if (down(h, BTN.jockey) || (down(h, BTN.pass) && dCar < 2.6)) {
     p.jockey = true;
     p.face = angTo(p.pos, car.pos);
@@ -357,8 +422,17 @@ function withoutBall(m, h, p, dt, mag) {
     else p.wantSp = 0;
     if (mag > 0.5 && dCar > 4) { p.want.x = h.mx / mag; p.want.z = h.mz / mag; p.wantSp = p.top; }
   }
-  // tackles
-  if (pressed(h, BTN.lob) && !p.busy) m.tackle(p, true, Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z));
+  // tackles (assisted: the tackler lunges at where the ball will be, if it is within reach)
+  if (pressed(h, BTN.lob) && !p.busy) {
+    const lead = 0.16;
+    const bx = b.pos.x + car.vel.x * lead, bz = b.pos.z + car.vel.z * lead;
+    m.tackle(p, true, Math.atan2(bx - p.pos.x, bz - p.pos.z));
+    if (as > 0 && hyp(bx - p.pos.x, bz - p.pos.z) < (as > 1 ? 3.4 : 2.8)) {
+      const dx = bx - p.pos.x, dz = bz - p.pos.z, d = hyp(dx, dz) || 1;
+      p.want.x = dx / d; p.want.z = dz / d; p.wantSp = 4.5;
+      if (p.act) p.act.assist = as;
+    }
+  }
   if (pressed(h, BTN.shoot) && !p.busy) {
     const dir = mag > 0.3 ? Math.atan2(h.mx, h.mz) : Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
     m.tackle(p, false, dir);

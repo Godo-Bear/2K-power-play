@@ -33,6 +33,8 @@ export class SoccerRunner {
     const mo = {
       home: cfg.home, away: cfg.away, halfLen: cfg.halfLen || 240, humans: cfg.humans || {}, knockout: !!cfg.knockout,
       practice: cfg.practice || null, lock: cfg.lock, seed: cfg.seed, replays: cfg.replays !== false, noExtra: !!cfg.noExtra,
+      // online the server's match decides (easy for both), so both sides get the same help
+      assist: cfg.netRoom ? undefined : cfg.assist,
     };
     // online (cfg.netRoom): the server plays the match, this screen draws it and sends the controls
     this.net = !!cfg.netRoom;

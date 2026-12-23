@@ -126,7 +126,7 @@ function assign(m, t) {
 }
 
 // Seconds for a player to reach the ball (following where it rolls)
-function timeToBall(m, p) {
+export function timeToBall(m, p) {
   const b = m.ball;
   let best = 9;
   for (let k = 0; k <= 8; k++) {
@@ -201,7 +201,7 @@ function hold(m, p, s, slow = false) {
 }
 
 // Run to where the ball can be met first, and face it
-function meetBall(m, p) {
+export function meetBall(m, p) {
   const b = m.ball;
   let tx = b.pos.x, tz = b.pos.z;
   const bs = hyp(b.vel.x, b.vel.z);
@@ -218,7 +218,7 @@ function meetBall(m, p) {
   if (d < 2) { p.wantSp = Math.min(p.wantSp, 2); }
   p.face = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
 }
-function chase(m, p) {
+export function chase(m, p) {
   const b = m.ball;
   const tt = Math.min(1.2, timeToBall(m, p));
   const tx = b.pos.x + b.vel.x * tt * 0.7, tz = b.pos.z + b.vel.z * tt * 0.7;

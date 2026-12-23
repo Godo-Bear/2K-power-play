@@ -2,7 +2,7 @@
 // your account). The runner reads them; the Controls pages (from the golf menu and the pause menu) change them.
 export const ACTIONS = ['swing', 'aimLeft', 'aimRight', 'clubUp', 'clubDown', 'draw', 'fade', 'lowspin', 'backspin', 'view', 'grid', 'card', 'cancel', 'fine'];
 export const ACTION_NAME = {
-  swing: 'Swing (press three times)', aimLeft: 'Aim left', aimRight: 'Aim right', clubUp: 'Longer club / putt', clubDown: 'Shorter club / putt',
+  swing: 'Swing (hold and let go; classic meter: 3 presses)', aimLeft: 'Aim left', aimRight: 'Aim right', clubUp: 'Longer club / putt', clubDown: 'Shorter club / putt',
   draw: 'Draw (curve left)', fade: 'Fade (curve right)', lowspin: 'Low spin', backspin: 'Backspin', view: 'Change view', grid: 'Green grid',
   card: 'Scorecard', cancel: 'Cancel the swing', fine: 'Fine aim (hold)',
 };

@@ -27,6 +27,9 @@ const ARM_REST = (sd) => LG(sd, [0.17, -0.98, 0.03], [0.1, -0.88, 0.45]);
 const LEG_REST = (sd) => legA(sd, 0.04, -0.04, 0.08, 0.03);
 const ARMS_BEHIND = (sd) => LG(sd, [0.28, -0.84, -0.46], [-0.72, -0.12, -0.68]);    // a defender's arms behind his back (no handball)
 
+// the pose helpers, for the other sports drawn with this rig (rugby)
+export const poseKit = { N, legA, LG, lerp3, mixL, sm, clamp, track, curve, ARM_REST, LEG_REST };
+
 // ---------- Making a footballer ----------
 const BOOTS = ['#111111', '#f4f4f4', '#ff3b30', '#ffd60a', '#32d74b', '#0a84ff', '#ff6b00', '#bf5af2', '#ff2d92', '#9ef01a'];
 const SPONSORS = ['VOLTA', 'NIMBUS', 'KESTREL', 'ORBITEL', 'SOLARA', 'BRISK', 'NORTHWIND', 'HALCYON', 'QUANTA', 'ZEPHYR'];
@@ -515,6 +518,14 @@ function lowestPoint(F) {
   return lo === Infinity ? 0 : lo - F.root.position.y;
 }
 
+// The lowest ankle, above the floor of his feet
+function footLow(F) {
+  const b = F.p.bones, top = F.p.customModel.children[0] || F.p.customModel;
+  let lo = Infinity;
+  for (const o of [b.ftL, b.ftR]) { if (!o) continue; refreshDown(top, o); _lp.setFromMatrixPosition(o.matrixWorld); if (_lp.y < lo) lo = _lp.y; }
+  return lo === Infinity ? 0 : lo - F.root.position.y;
+}
+
 // ---------- One frame for one footballer ----------
 // s: { x, z, f, y, sp, act, t, aux, flags, held }  ctx: { ball (Vector3), dt, camera frustum test, dead, ... }
 const _out = {};
@@ -528,22 +539,24 @@ export function animateFootballer(F, dt, s, ctx) {
   F.blob.scale.setScalar(1 - Math.min(0.5, s.y * 0.4));
   if (s.off) return;
   // a new action starts: remember what it needs (which side the ball is on, how high, the dive's details)
+  const poser = ctx.poser || null;      // another sport's poses (its own action numbers)
   if (s.act !== F.act || (s.t < F.lastT - 0.05 && s.act)) {
     F.act = s.act;
+    F.actNew = true;
     F.kickAux = s.aux;
     const bx = ctx.ball.x - s.x, bz = ctx.ball.z - s.z, c = Math.cos(s.f), sn = Math.sin(s.f);
     const lx = bx * c - bz * sn;                      // + to his left
     F.ballSide = lx >= 0 ? 1 : -1;
     F.kickBallY = ctx.ball.y;
     F.kickHeld = !!s.held;
-    if (s.act === ACT.dive) {
+    if (!poser && s.act === ACT.dive) {
       F.diveSide = (s.aux & 3) === 1 ? 1 : -1;
       F.dive = { go: ((s.aux >> 4) & 255) / 100, dur: 0.4, high: (s.aux & 4) !== 0, low: (s.aux & 8) !== 0 };
       // how long he flies: until he is back on the grass (the engine moves him); an estimate for the landing
       F.dive.dur = F.dive.high ? 0.62 : F.dive.low ? 0.28 : 0.4;
     }
-    if (s.act === ACT.fall) F.fall = F.prevAct === ACT.slide ? 2 : 1;
-    if (s.act === ACT.skill) { F.skillDur = ctx.skillDur || 0.55; F.skillSide = F.ballSide; }
+    if (!poser && s.act === ACT.fall) F.fall = F.prevAct === ACT.slide ? 2 : 1;
+    if (!poser && s.act === ACT.skill) { F.skillDur = ctx.skillDur || 0.55; F.skillSide = F.ballSide; }
   }
   F.prevAct = s.act || F.prevAct;
   if (!s.act) F.prevAct = 0;
@@ -559,10 +572,12 @@ export function animateFootballer(F, dt, s, ctx) {
   const out = _out;
   for (const k in out) delete out[k];
   let busy = false;
-  if (KICKS.has(s.act)) busy = kickPose(F, s, out);
+  if (poser) busy = !!poser(F, s, ctx, out);
+  else if (KICKS.has(s.act)) busy = kickPose(F, s, out);
   else if (s.act) { actionPose(F, s, ctx, out); busy = !!(out.aL || out.aR || out.lL || out.lR || out.lean || out.roll); }
+  F.actNew = false;
   // standing poses with the ball in hand (a throw-in waiting to be taken, the keeper holding it)
-  if (!s.act && s.held) {
+  if (!poser && !s.act && s.held) {
     if (F.keeper) { out.aL = LG(1, [0.3, -0.55, 0.78], [-0.48, 0.22, 0.85]); out.aR = LG(-1, [0.3, -0.55, 0.78], [-0.48, 0.22, 0.85]); out.holdBall = true; }
     else { out.aL = LG(1, [0.25, 0.95, -0.15], [-0.32, 0.72, -0.6]); out.aR = LG(-1, [0.25, 0.95, -0.15], [-0.32, 0.72, -0.6]); out.holdBall = true; out.rateA = 14; }
   }
@@ -573,7 +588,7 @@ export function animateFootballer(F, dt, s, ctx) {
   // stride: walking and running
   const sp = s.sp;
   const moving = sp > 0.45;
-  const jockey = (s.flags & 16) !== 0;
+  const jockey = !poser && (s.flags & 16) !== 0;
   if (moving || (out.lying || 0) < 0.1) {
     const rate = jockey ? 6 + sp * 1.6 : Math.min(15, 6 + sp * 1.0);
     if (moving) F.walkPhase = (F.walkPhase + dt * rate) % (Math.PI * 2);
@@ -611,13 +626,18 @@ export function animateFootballer(F, dt, s, ctx) {
   // turning about the hips for a dive (so his hands, not his feet, travel across the goal)
   const hipH = p.data.height * 0.53;
   const piv = out.pivot || 0;
-  if (piv > 0.01 || F.posOff.lengthSq() > 1e-6) {
+  // a deep forward bend about the hips (a scrum, a ruck), and a shift along the facing (where a pose's body is not over its feet)
+  const hpv = out.hipPivot ? 1 : 0, fwd = out.fwd || 0;
+  F.hpvS = (F.hpvS || 0) + (hpv - (F.hpvS || 0)) * Math.min(1, dt * 10);
+  F.fwdS = (F.fwdS || 0) + (fwd - (F.fwdS || 0)) * Math.min(1, dt * 8);
+  if (piv > 0.01 || F.hpvS > 0.01 || Math.abs(F.fwdS) > 0.005 || F.posOff.lengthSq() > 1e-6) {
     const th = F.rollS * piv;
-    // offset in his own space: x to his left
-    const ox = Math.sin(th) * hipH, oy = (1 - Math.cos(th)) * hipH;
+    // offset in his own space: x to his left, z forward
+    const ox = Math.sin(th) * hipH, oy = (1 - Math.cos(th)) * hipH * piv + (1 - Math.cos(F.leanS)) * hipH * F.hpvS;
+    const oz = F.fwdS - Math.sin(F.leanS) * hipH * F.hpvS;
     const c = Math.cos(yaw), sn = Math.sin(yaw);
-    const wx = ox * c, wz = -ox * sn;
-    F.posOff.set(F.posOff.x + (wx - F.posOff.x) * Math.min(1, dt * 30), oy * piv, F.posOff.z + (wz - F.posOff.z) * Math.min(1, dt * 30));
+    const wx = ox * c + oz * sn, wz = -ox * sn + oz * c;
+    F.posOff.set(F.posOff.x + (wx - F.posOff.x) * Math.min(1, dt * 30), oy, F.posOff.z + (wz - F.posOff.z) * Math.min(1, dt * 30));
   }
   // a bounce on every stride
   const bob = moving && !busy ? Math.abs(Math.sin(F.walkPhase)) * (0.018 + 0.04 * strideK) - 0.012 * strideK : 0;
@@ -675,8 +695,12 @@ export function animateFootballer(F, dt, s, ctx) {
     const stand = groundFix(p);
     fix = stand + (ground - stand) * Math.max(lying, 0) - (s.y > 0.02 ? 0 : 0);
     if (s.y > 0.05) fix = Math.min(fix, groundFix(p));
+  } else if (F.hpvS > 0.05 && !(s.y > 0.05)) {
+    // bent over about the hips: the feet go to the grass, lowering or raising the body as the legs need
+    fix = footLow(F) + F.fixY - (p.ankleH || 0.08);
   } else fix = s.y > 0.05 ? 0 : groundFix(p);
   F.lyingS = lying;
+  if (F.bulk && F.bulk !== 1) { const k = 1 + (F.bulk - 1) * (1 - clamp(lying, 0, 1)); F.root.scale.set(k, 1, k); }
   F.fixY += (fix - F.fixY) * Math.min(1, dt * (lying > 0.02 ? 22 : 16));
   h.position.y = F.posOff.y + F.bobS - F.fixY;
   if (p.shoes && p.shoes.length) orientShoes(p, true);

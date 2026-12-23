@@ -21,6 +21,8 @@ const CLUB_NAME = { D: 'Driver', '3W': '3 Wood', '5W': '5 Wood', '4H': '4 Hybrid
 const PUTT_SCALES = [3, 6, 10, 15, 22, 32];                  // the putting meter's full length, metres
 const METER_T = { amateur: 1.4, pro: 1.08, legend: 0.86 };   // seconds for the meter to fill
 const ZONE = { amateur: 0.075, pro: 0.052, legend: 0.036 };  // the strike window's half width
+const HOLD_T = { amateur: 1.45, pro: 1.2, legend: 1.0 };     // the hold swing: seconds to wind up to 100%
+const HOLD_ERR = { amateur: 0.09, pro: 0.15, legend: 0.21 };  // the hold swing: how much a shot strays
 const teeHeight = (club) => (club === 'D' ? 0.035 : club === '3W' || club === '5W' ? 0.015 : 0.005);
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
@@ -33,6 +35,11 @@ export class GolfRunner {
     this.env = env; this.cfg = cfg;
     this.assist = cfg.assist || 'full';
     this.diff = cfg.diff || 'pro';
+    // the swing: 'hold' (hold the button to wind up, let go at the gold line) or 'classic' (the three-press meter)
+    this.swingStyle = cfg.swing || 'hold';
+    // the shot camera: 'follow' rides behind the ball all the way down; 'tv' waits for it at the landing
+    this.camStyle = cfg.camStyle || 'follow';
+    this.shotsTaken = 0;
     this.Rd = new Round({ course: cfg.course, holes: cfg.holes, players: cfg.players, day: cfg.day ?? 0, seed: cfg.seed ?? 1, windScale: cfg.windScale ?? 1, stimp: cfg.stimp, firm: cfg.firm, format: cfg.format || 'stroke' });
     this.view = new GolfView({ renderer: env.renderer, envTex: env.envTex, lite: env.lite, shadows: env.shadows });
     this.view.resize(innerWidth, innerHeight);
@@ -83,7 +90,11 @@ export class GolfRunner {
       if (this.cardOpen && this.phase !== 'holeEnd') { this.act('card'); return; }
       if (a && MAP[a]) this.act(MAP[a]);
     };
-    this.onKeyUp = (e) => { this.keys.delete(e.code); };
+    this.onKeyUp = (e) => {
+      this.keys.delete(e.code);
+      if (this.disposed || (this.ctl && this.ctl.capturing())) return;
+      if (actionOfKey(this.bind, e.code) === 'swing') this.act('swingUp');
+    };
     // dragging across the screen turns the aim
     const cv = this.env.renderer.domElement;
     this.onDown = (e) => { if (this.phase === 'aim') this.drag = { x: e.clientX, id: e.pointerId }; };
@@ -96,6 +107,8 @@ export class GolfRunner {
     this.onUp = (e) => { if (this.drag && e.pointerId === this.drag.id) this.drag = null; };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    this.onBlur = () => this.dropHold();
+    window.addEventListener('blur', this.onBlur);
     cv.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
@@ -116,6 +129,7 @@ export class GolfRunner {
     if (hit(P.card)) this.act('card');
     if (this.cardOpen && this.phase !== 'holeEnd' && (hit(0) || hit(1))) { this.act('card'); return; }
     if (hit(P.swing)) this.act('swingDown');
+    if (P.swing != null && P.swing >= 0 && !b[P.swing] && prev[P.swing]) this.act('swingUp');
     if (hit(P.cancel)) this.act('cancel');
     if (hit(P.clubUp) || (P.clubUp !== 12 && hit(12) && !Object.values(P).includes(12))) this.act('clubUp');
     if (hit(P.clubDown) || (hit(13) && !Object.values(P).includes(13))) this.act('clubDown');
@@ -157,6 +171,12 @@ export class GolfRunner {
     if (this.phase === 'intro' && (a === 'swingDown' || a === 'cancel')) { this.t = 99; return; }
     if (this.phase === 'holeEnd' && (a === 'swingDown' || a === 'cancel')) { this.t = 99; return; }
     if ((this.phase === 'flight' || this.phase === 'result') && a === 'swingDown' && this.shot && this.shot.skippable) { this.skipShot(); return; }
+    if (this.phase === 'meter' && this.meter && this.meter.style === 'hold') {
+      if (a === 'swingUp') this.holdRelease();
+      else if (a === 'cancel') { this.meter = null; this.phase = 'aim'; this.hud.meter(this.meterView()); }
+      return;
+    }
+    if (a === 'swingUp') return;
     if (this.phase === 'meter') {
       if (a === 'swingDown') this.meterPress();
       else if (a === 'cancel' && this.meter.phase === 'up') { this.meter = null; this.phase = 'aim'; this.hud.meter(this.meterView()); }
@@ -179,8 +199,14 @@ export class GolfRunner {
       default: break;
     }
   }
+  // a hold swing that loses its button (the game paused, or the window lost focus) is called off, not left to overswing
+  dropHold() {
+    if (this.phase === 'meter' && this.meter && this.meter.style === 'hold') { this.meter = null; this.phase = 'aim'; this.hud.meter(this.meterView()); }
+    this.keys.clear();
+  }
   setPause(on) {
     if (on === this.paused) return;
+    if (on) this.dropHold();
     this.paused = on;
     this.hud.pause(on, [
       { act: 'resume', label: 'Resume' },
@@ -252,6 +278,7 @@ export class GolfRunner {
   }
   nextTurn() {
     this.view.clearTracer();
+    this.view.setBallGlow(false);
     const p = this.Rd.next();
     if (!p) { this.holeEnd(); return; }
     this.setupShot(p);
@@ -281,6 +308,7 @@ export class GolfRunner {
       }
     }
     this.aim = A;
+    this.meter = null;                       // a fresh meter: the last swing's marks don't carry over to the next shot
     this.viewMode = 0;
     this.gridOn = A.putt;
     this.view.showGreenGrid(A.putt);
@@ -295,6 +323,13 @@ export class GolfRunner {
       this.hud.mode(A.putt ? 'putt' : 'aim');
       this.hud.help(this.helpText());
       this.clock = this.net ? 58 : null;
+      // a short how-to for the first full shot and the first putt of the round (hold swing only: the classic meter is
+      // for players who know it)
+      if (this.swingStyle === 'hold') {
+        const k = A.putt ? 'putt' : 'full';
+        this.coached = this.coached || {};
+        if (!this.coached[k]) { this.coached[k] = true; this.hud.coach(this.coachCard(A.putt)); }
+      }
     } else if (this.net) {
       // a friend's turn online: their golfer over the ball (with the club the caddie would pick) until their shot arrives
       A.putt = !!plan.putt; A.club = plan.putt ? 'P' : plan.club; A.heading = plan.heading;
@@ -351,11 +386,38 @@ export class GolfRunner {
     const K = this.bind.keys.swing || [];
     return `${keyName(K[0] || K[1] || 'Space')} to continue`;
   }
+  // the first-shot card: three steps, in the words of the device being used
+  coachCard(putt) {
+    const K = this.bind.keys, k = (a) => keyName(K[a][0] || K[a][1]);
+    const pad = this.usingPad, touch = this.touchy && !pad;
+    const aim = pad ? 'Left stick' : touch ? 'Drag the screen' : `${k('aimLeft')} ${k('aimRight')}`;
+    const club = pad ? 'LB / RB' : touch ? '‹ ›' : `${k('clubUp')} ${k('clubDown')}`;
+    const sw = pad ? 'Ⓐ' : touch ? 'SWING' : k('swing');
+    return putt ? {
+      title: 'Putting',
+      steps: [[aim, 'Aim along the line. The arrows on the green show the slope.'], [club, 'Change how far the putt can go.'], [`Hold ${sw}`, 'Let go at the gold line: that is the right strength for the hole.']],
+    } : {
+      title: 'How to hit it',
+      steps: [[aim, 'Aim. The white ring is where the ball should land.'], [club, 'Change club (the caddie already picked a good one).'], [`Hold ${sw}`, 'Let go at the gold line for a perfect strike. Past 100% it can go wild.']],
+    };
+  }
+  // the hold swing's prompt over the meter, in the words of the device being used
+  holdPrompt() {
+    const A = this.aim;
+    const btn = this.usingPad ? 'Ⓐ' : this.touchy ? 'SWING' : keyName((this.bind.keys.swing || [])[0] || 'Space');
+    const line = A && A.tick != null ? ' · let go at the gold line' : ' · let go to hit';
+    return `Hold ${btn}${line}`;
+  }
   helpText() {
     const A = this.aim;
-    if (this.usingPad) return A.putt ? 'Stick aim · Ⓐ putt (3 presses) · LB/RB scale · RT view · Back card' : 'Stick aim · Ⓐ swing (3 presses) · LB/RB club · Ⓧ shape · Ⓨ spin · RT view';
-    if (this.touchy) return A.putt ? 'Drag to aim · SWING: start, power, accuracy' : 'Drag to aim · ‹ › club · SWING: start, power, accuracy';
+    const hold = this.swingStyle === 'hold';
+    if (this.usingPad) return A.putt ? `Stick aim · ${hold ? 'hold Ⓐ putt' : 'Ⓐ putt (3 presses)'} · LB/RB scale · RT view · Back card` : `Stick aim · ${hold ? 'hold Ⓐ swing' : 'Ⓐ swing (3 presses)'} · LB/RB club · Ⓧ shape · Ⓨ spin · RT view`;
+    if (this.touchy) return A.putt ? `Drag to aim · ${hold ? 'hold SWING, let go to putt' : 'SWING: start, power, accuracy'}` : `Drag to aim · ‹ › club · ${hold ? 'hold SWING, let go to hit' : 'SWING: start, power, accuracy'}`;
     const K = this.bind.keys, k = (a) => keyName(K[a][0] || K[a][1]);
+    if (this.swingStyle === 'hold') {
+      return A.putt ? `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}</b> putt length · <b>hold ${k('swing')}</b> putt <span class="g-help2">· ${k('view')} view · ${k('grid')} slopes · ${k('card')} card</span>`
+        : `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}</b> club · <b>hold ${k('swing')}</b> swing <span class="g-help2">· ${k('draw')}/${k('fade')} curve · ${k('lowspin')}/${k('backspin')} spin · ${k('view')} view · ${k('card')} card</span>`;
+    }
     return A.putt ? `${k('aimLeft')}/${k('aimRight')} aim (${k('fine')} fine) · ${k('clubUp')}/${k('clubDown')} putt length · ${k('swing')} ×3 putt · ${k('view')} view · ${k('grid')} grid · ${k('card')} card`
       : `${k('aimLeft')}/${k('aimRight')} aim (${k('fine')} fine) · ${k('clubUp')}/${k('clubDown')} club · ${k('draw')}/${k('fade')} draw/fade · ${k('lowspin')}/${k('backspin')} spin · ${k('swing')} ×3 swing · ${k('view')} view · ${k('card')} card`;
   }
@@ -460,8 +522,49 @@ export class GolfRunner {
     const lieK = { [S.rough]: 0.85, [S.deep]: 0.62, [S.sand]: club.kind === 'wedge' ? 0.8 : 0.6, [S.waste]: 0.85, [S.firstcut]: 0.95 }[b.surf] ?? 1;
     zone *= lieK * (0.75 + 0.5 * acc);
     this.meter = { phase: 'up', u: 0, power: 0, zone, baseZone: zone, T: (METER_T[this.diff] || 1.08) * (A.putt ? 1.25 : 1) };
+    if (this.swingStyle === 'hold') {
+      // wind up while the button is held: a little slower at the top so the gold line is easy to hit
+      this.meter.style = 'hold';
+      this.meter.T = (HOLD_T[this.diff] || 1.25) * (A.putt ? 1.15 : 1);
+      this.meter.zone = 0;
+      this.meter.acc = acc; this.meter.lieK = lieK;
+    }
     this.phase = 'meter';
     sfx.menu();
+  }
+  // the hold swing: let go and it swings with the power the meter reached. The gold line is the caddie's power for the
+  // target: letting go on it is a perfect strike. Overswinging (past 100%) costs accuracy.
+  holdRelease() {
+    const m = this.meter, A = this.aim;
+    this.hud.coach(null);
+    if (!m || m.phase !== 'up') return;
+    if (m.u < 0.05) {
+      // a tap, not a swing: nothing happens, and the help says what to do
+      this.meter = null; this.phase = 'aim'; this.hud.meter(this.meterView());
+      this.hud.banner('Hold to swing', 'Hold the button down, then let go at the gold line', '', 1.8);
+      return;
+    }
+    const power = Math.min(1.1, m.u);
+    m.power = power; m.phase = 'done';
+    const club = A.putt ? null : clubById(A.club);
+    const sig0 = (HOLD_ERR[this.diff] || 0.16) * (A.putt ? 0.35 : 1);
+    let sig = sig0 * (1.25 - 0.5 * m.acc) / Math.max(0.5, m.lieK) * (club ? (club.id === 'D' ? 1.2 : club.kind === 'wood' ? 1.12 : club.kind === 'wedge' ? 0.85 : 1) : 1);
+    const tick = A.tick;
+    const near = tick != null ? Math.abs(power - Math.min(1, tick)) : 1;
+    const over = Math.max(0, power - 1);
+    const perfect = over === 0 && (tick != null ? near < 0.03 : this.rnd() < 0.25);
+    if (perfect) sig *= 0.3;
+    sig *= 1 + over * 9;
+    let err = this.rnd.gauss ? this.rnd.gauss() * sig : (this.rnd() - 0.5) * 3.4 * sig;
+    if (over > 0) err += (this.rnd() < 0.5 ? -1 : 1) * over * 3.5;
+    err = clamp(err, -2.2, 2.2);
+    m.u = power;
+    m.label = perfect ? 'PERFECT' : over > 0.04 ? 'Overswing' : tick != null && near < 0.08 ? 'Good' : tick != null && power < tick ? 'A little soft' : tick != null ? 'A little hard' : '';
+    let input;
+    if (A.putt) input = { putt: true, dist: Math.max(0.05, power * A.scale), heading: A.heading, err };
+    else input = { club: A.club, power, err, heading: A.heading, shape: A.shape, spin: A.spin };
+    this.view.showAim(null); this.view.showArc(null); this.view.showPuttLine(null);
+    this.execShot(input, perfect);
   }
   meterPress() {
     const m = this.meter;
@@ -476,6 +579,14 @@ export class GolfRunner {
   updateMeter(dt) {
     const m = this.meter;
     if (!m) return;
+    if (m.style === 'hold') {
+      if (m.phase !== 'up') return;
+      // slows down past the gold line's neighbourhood near the top, then runs on into the overswing
+      const slow = m.u > 0.85 ? 0.7 : 1;
+      m.u += dt / m.T * slow;
+      if (m.u >= 1.1) { m.u = 1.1; this.holdRelease(); }
+      return;
+    }
     if (m.phase === 'up') {
       m.u += dt / m.T;
       if (m.u >= 1.1) { m.u = 1.1; this.meterPress(); }
@@ -502,13 +613,16 @@ export class GolfRunner {
   meterView() {
     const m = this.meter, A = this.aim;
     if (!A || (this.phase !== 'aim' && this.phase !== 'meter' && !(this.phase === 'swing' && m))) return null;
-    if (!m) return { phase: 'idle', u: 0, power: 0, zone: ZONE[this.diff] * (A.putt ? 1.55 : 1), tick: A.tick, pin: A.putt ? A.pinU : null, label: A.putt ? `${Math.round(A.scale * FT)} ft putt scale` : '' };
-    return { phase: m.phase, u: m.u, power: m.power, zone: m.zone, tick: A.tick, pin: A.putt ? A.pinU : null, label: m.label || '' };
+    const hold = this.swingStyle === 'hold';
+    if (!m) return { phase: 'idle', style: hold ? 'hold' : 'classic', u: 0, power: 0, zone: hold ? 0 : ZONE[this.diff] * (A.putt ? 1.55 : 1), tick: A.tick, pin: A.putt ? A.pinU : null, label: hold ? this.holdPrompt() : A.putt ? `${Math.round(A.scale * FT)} ft putt scale` : '' };
+    if (m.style === 'hold') return { phase: m.phase === 'up' ? 'up' : 'done', style: 'hold', u: m.u, power: m.phase === 'up' ? m.u : m.power, zone: 0, tick: A.tick, pin: A.putt ? A.pinU : null, label: m.phase === 'up' ? `${Math.round(m.u * 100)}%` : m.label || '' };
+    return { phase: m.phase, style: 'classic', u: m.u, power: m.power, zone: m.zone, tick: A.tick, pin: A.putt ? A.pinU : null, label: m.label || '' };
   }
 
   // ---------------- playing the shot ----------------
   execShot(input, perfect = false, net = null) {
     const p = this.cur, G = this.curG;
+    if (p.human) this.shotsTaken++;
     // online: the server plays it; the swing runs while its answer comes back
     if (this.net && !net) this.net.send({ k: 'shot', n: this.netSeq, ...input, pf: perfect ? 1 : 0 });
     const kind = input.putt ? 'putt' : 'full';
@@ -538,16 +652,19 @@ export class GolfRunner {
     this.shot = {
       res, pts, t: 0, endT, ev: 0, putt: !!input.putt, landT: landE ? landE.t : endT, from, perfect,
       speed: p.human ? 1 : 1.2, skippable: !p.human || this.remoteTurn || endT > 4, carry: res.carry,
-      cam: input.putt ? 'putt' : (res.carry || 0) > 55 ? 'tee' : 'chase', camT: 0,
+      cam: input.putt ? 'putt' : this.camStyle === 'follow' && (res.carry || 0) > 12 ? 'follow' : (res.carry || 0) > 55 ? 'tee' : 'chase', camT: 0,
+      fdir: null, fpos: null,
       dir: V(Math.sin(input.heading), 0, -Math.cos(input.heading)),
     };
     if (!input.putt && (res.carry || 0) > 8) {
       // the tracer runs to the first landing
       const tp = [];
       for (let i = 0; i < pts.length; i += 4) { tp.push(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]); if (pts[i] > this.shot.landT) break; }
-      this.view.makeTracer(tp);
+      // the follow camera rides right behind the ball, where the tracer would be a wall of colour: it goes without one
+      if (this.shot.cam !== 'follow') this.view.makeTracer(tp);
     }
     this.phase = 'flight'; this.t = 0;
+    this.view.setBallGlow(!input.putt && (res.carry || 0) > 12);
     // the slope grid is an aiming aid: once the ball is rolling it comes off, like on TV
     this.view.showGreenGrid(false);
     this.hud.mode('watch');
@@ -777,7 +894,9 @@ export class GolfRunner {
         s.camPos.y = Math.max(H.height(s.camPos.x, s.camPos.z), H.height(rest.x, rest.z), H.isWater(s.camPos.x, s.camPos.z) ? H.waterLevel(s.camPos.x, s.camPos.z) : -1e9) + 4.5;
         this.camSnap = true;
       }
-      if (s.cam === 'tee') {
+      if (s.cam === 'follow') {
+        this.followCam(s, bp, dir, right, want, dt);
+      } else if (s.cam === 'tee') {
         // from behind the golfer, the camera turns and zooms with the ball; then cuts to wait for it at the landing
         const st = this.ballStart, g = H.height(st.x, st.z);
         want.pos.copy(st).addScaledVector(dir, -5.5).addScaledVector(right, 0.5).setY(g + 2.0 + Math.min(4, s.camT * 0.8));
@@ -845,6 +964,65 @@ export class GolfRunner {
     cam.position.copy(c.pos);
     cam.lookAt(c.look);
     if (Math.abs(cam.fov - c.fov) > 0.01) { cam.fov = c.fov; cam.updateProjectionMatrix(); }
+  }
+
+  // The follow camera (as in the friendliest golf games): a beat behind the golfer to see the strike, then it rides along
+  // behind the ball and a little above it, all the way up and down, eases off as it lands, and settles behind it as it rolls
+  // to a stop. The way it faces turns smoothly with the ball's curve; it never dips into the ground or a tree.
+  followCam(s, bp, dir, right, want, dt) {
+    const H = this.Rd.H, st = this.ballStart, g0 = H.height(st.x, st.z);
+    const behindGolfer = V(st.x, 0, st.z).addScaledVector(dir, -5.2).addScaledVector(right, 0.5).setY(g0 + 2.0);
+    // the ball's way across the ground: from its movement over the last moments, smoothed
+    if (!s.fdir) s.fdir = dir.clone();
+    const back = this.ballAt(Math.max(0, s.t - 0.25), V());
+    const mv = V(bp.x - back.x, 0, bp.z - back.z);
+    if (mv.lengthSq() > 0.04) s.fdir.lerp(mv.normalize(), 1 - Math.exp(-dt * 2.2)).normalize();
+    const air = s.t < s.landT;
+    const sinceLand = s.t - s.landT;
+    // how far behind and how high: closer and lower once it is down and rolling
+    let dist = air ? 7.5 : 7.5 - Math.min(1.8, sinceLand * 1.2);
+    let up = air ? 2.6 : 2.6 - Math.min(0.6, sinceLand * 0.5);
+    // down near trees: swing round (or rise) until nothing stands between the camera and the ball
+    let fd = s.fdir;
+    if (!air) {
+      s.losT = (s.losT || 0) - dt;
+      if (s.losT <= 0) {
+        s.losT = 0.3;
+        const tryAt = (yaw, d, u) => {
+          const c = Math.cos(yaw), sn = Math.sin(yaw);
+          const f = V(s.fdir.x * c - s.fdir.z * sn, 0, s.fdir.x * sn + s.fdir.z * c);
+          const p = V(bp.x, 0, bp.z).addScaledVector(f, -d);
+          p.y = Math.max(H.height(p.x, p.z) + 2.2, bp.y + u);
+          return this.view.lineClear(p, { x: bp.x, y: bp.y + 0.1, z: bp.z }) ? f : null;
+        };
+        let pick = null, rise = 0;
+        for (const r of [0, 3, 7]) {
+          for (const yaw of [s.restYaw || 0, 0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.0, -2.0]) { const f = tryAt(yaw, dist, up + r); if (f) { pick = yaw; break; } }
+          if (pick != null) { rise = r; break; }
+        }
+        s.restYaw = pick ?? s.restYaw ?? 0; s.rise = pick == null ? 9 : rise;
+      }
+      const c = Math.cos(s.restYaw || 0), sn = Math.sin(s.restYaw || 0);
+      s.rdir = s.rdir || s.fdir.clone();
+      s.rdir.lerp(V(s.fdir.x * c - s.fdir.z * sn, 0, s.fdir.x * sn + s.fdir.z * c), 1 - Math.exp(-dt * 3)).normalize();
+      fd = s.rdir;
+      s.riseS = (s.riseS || 0) + ((s.rise || 0) - (s.riseS || 0)) * (1 - Math.exp(-dt * 3));
+      up += s.riseS;
+      if (s.riseS > 2) dist = Math.max(4.5, dist - s.riseS * 0.3);
+    }
+    const ride = V(bp.x, 0, bp.z).addScaledVector(fd, -dist);
+    const gy = Math.max(H.height(ride.x, ride.z), H.isWater(ride.x, ride.z) ? H.waterLevel(ride.x, ride.z) : -1e9);
+    ride.y = Math.max(bp.y + up * (air ? 1 : 0.8), gy + 2.2);
+    // the first moments: from behind the golfer, then blend into the ride
+    const k = clamp((s.camT - 0.35) / 0.55, 0, 1), e = k * k * (3 - 2 * k);
+    want.pos.copy(behindGolfer).lerp(ride, e);
+    // look at the ball, and a little ahead of it while it flies, so the ground it is heading for is in view
+    const ahead = V(bp.x, 0, bp.z).addScaledVector(fd, air ? 14 : 4);
+    const aheadY = H.height(ahead.x, ahead.z);
+    const look = V(ahead.x, air ? (bp.y + aheadY) / 2 : aheadY + 0.2, ahead.z);
+    want.look.copy(bp).lerp(look, air ? 0.35 * e : 0.25);
+    want.fov = air ? 56 : 50;
+    want.rate = e < 1 ? 7 : air ? 14 : 5;
   }
 
   // ---------------- the HUD ----------------
@@ -940,6 +1118,7 @@ export class GolfRunner {
     this.disposed = true;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
     this.env.renderer.domElement.removeEventListener('pointerdown', this.onDown);
     window.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);

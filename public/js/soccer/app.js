@@ -26,6 +26,12 @@ const TIPS = [
   'Stand still on the ball and a defender will take it: keep moving or shield with jockey.',
   'Two controllers? Plug in a second one before kick-off and play together.',
 ];
+// What each assist level does, shown under the setting
+const ASSIST_NOTE = {
+  2: 'Your player runs onto passes and loose balls by themselves, stays goal-side when defending, and picks the open team-mate. Shots and passes are more accurate.',
+  1: 'Your player runs onto passes, the stick pulls toward loose balls, tackles go for the ball and switching picks the right player.',
+  0: 'No help: you move every player yourself.',
+};
 export const load = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch { return def; } };
 export const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } };
 
@@ -36,7 +42,7 @@ export function crest(club, size = '') {
 export const ovrClass = (v) => (v >= 80 ? 'g' : v >= 70 ? 's' : 'b');
 
 export function createSoccer(ctx) {
-  const prefs = { home: 0, away: 4, side: 'home', half: 4, diff: 'pro', time: 'night', radar: true, replays: true, cam: 'broadcast', knockout: false, ...((load(PREFS_KEY, {}) || {}).prefs || {}) };
+  const prefs = { home: 0, away: 4, side: 'home', half: 4, diff: 'semipro', assist: 2, time: 'night', radar: true, replays: true, cam: 'broadcast', knockout: false, ...((load(PREFS_KEY, {}) || {}).prefs || {}) };
   const recs = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, best: null, recent: [], ...((load(PREFS_KEY, {}) || {}).rec || {}) };
   const persist = () => save(PREFS_KEY, { prefs, rec: recs });
 
@@ -254,6 +260,8 @@ export function createSoccer(ctx) {
         <div><h3>Match</h3>
           <p class="hint">Half length (real minutes)</p>${seg('half', HALVES.map((v) => [v, `${v}`]), prefs.half)}
           <p class="hint" style="margin-top:12px">Difficulty</p>${seg('diff', DIFF_KEYS.map((k) => [k, DIFFS[k].label]), prefs.diff)}
+          <p class="hint" style="margin-top:12px">Assists</p>${seg('assist', [[2, 'Easy'], [1, 'Assisted'], [0, 'Manual']], prefs.assist ?? 2)}
+          <p class="hint soc-assist-note" style="margin-top:6px;font-size:12px;opacity:.8">${ASSIST_NOTE[prefs.assist ?? 2]}</p>
           <p class="hint" style="margin-top:12px">Play as</p>${seg('side', [['home', 'Home'], ['away', 'Away']], prefs.side)}
           <p class="hint" style="margin-top:12px">If it is level at full time</p>${seg('knockout', [[false, 'Draw'], [true, 'Extra time & penalties']], prefs.knockout)}
         </div>
@@ -271,6 +279,7 @@ export function createSoccer(ctx) {
         if (v === 'true') v = true; else if (v === 'false') v = false; else if (/^\d+$/.test(v)) v = Number(v);
         prefs[k] = v; persist(); sfx.menu();
         s.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        if (k === 'assist') { const n = el.querySelector('.soc-assist-note'); if (n) n.textContent = ASSIST_NOTE[v]; }
         if (k === 'time') refreshBg();
       })));
       el.querySelector('[data-done]').addEventListener('click', () => { sfx.menu(); (back || openHub)(); });
@@ -379,7 +388,7 @@ export function createSoccer(ctx) {
         resolve(val);
       };
       runner = new SoccerRunner({ renderer: ctx.renderer, envTex: ctx.envTex, lite: lite(), shadows: gfx() !== 'low', touchEl: $('#socTouch') }, {
-        halfLen: prefs.half * 60, replays: prefs.replays, radar: prefs.radar, camMode: prefs.cam, time: prefs.time,
+        halfLen: prefs.half * 60, replays: prefs.replays, radar: prefs.radar, camMode: prefs.cam, time: prefs.time, assist: prefs.assist ?? 2,
         ...cfg,
         onEnd: (result, match) => done({ result, match, goals: runner.goalLog }),
         onQuit: () => done(null),
