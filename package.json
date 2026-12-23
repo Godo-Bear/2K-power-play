@@ -2,14 +2,15 @@
   "name": "2k-power-play",
   "private": true,
   "version": "1.0.0",
-  "description": "2K Power Play: an original 3D sports game for the browser (basketball and soccer).",
+  "description": "2K Power Play: an original 3D sports game for the browser (basketball, soccer and golf).",
   "scripts": {
     "dev": "npx wrangler dev",
     "start": "npx serve public",
     "deploy": "npx wrangler deploy",
     "check-assets": "node scripts/check-assets.mjs",
     "glitch": "node scripts/glitch-check.mjs",
-    "soccer-check": "node --no-warnings scripts/soccer-check.mjs"
+    "soccer-check": "node --no-warnings scripts/soccer-check.mjs",
+    "golf-check": "node --no-warnings scripts/golf-check.mjs"
   },
   "devDependencies": {
     "playwright": "^1.49.0"

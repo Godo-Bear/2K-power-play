@@ -95,7 +95,7 @@ function message(A, m, slot) {
   if (!m || typeof m !== 'object') return;
   const st = o;
   if (m.k === 'lobby' && st.role === 'guest' && !st.playing) {
-    if (m.sport !== 'soccer') { leaveWith(A, 'That code is for a basketball room. Open Basketball, then Online, to join it.'); return; }
+    if (m.sport !== 'soccer') { leaveWith(A, m.sport === 'golf' ? 'That code is for a golf room. Open Golf, then Online, to join it.' : 'That code is for a basketball room. Open Basketball, then Online, to join it.'); return; }
     st.home = clubIdx(m.home, st.home); st.away = clubIdx(m.away, st.away);
     st.half = HALVES.includes(m.half) ? m.half : 4; st.knockout = m.knockout === true;
     st.seats = {};

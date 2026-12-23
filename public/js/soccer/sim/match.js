@@ -290,8 +290,11 @@ export class Match {
         const d2 = dx * dx + dz * dz;
         const lying = (q) => q.act && (q.act.k === ACT.slide || q.act.k === ACT.fall || q.act.k === ACT.dive);
         const min = lying(a) || lying(b) ? 0.35 : 0.62;
-        if (d2 >= min * min || d2 < 1e-8) continue;
-        const d = Math.sqrt(d2), push = (min - d) / 2, nx = dx / d, nz = dz / d;
+        if (d2 >= min * min) continue;
+        // two players sent to exactly the same spot: part them sideways (a fixed way, so the server and browsers agree)
+        const same = d2 < 1e-8;
+        const d = same ? 0 : Math.sqrt(d2), push = (min - d) / 2;
+        const nx = same ? Math.cos(i * 2.399 + j) : dx / d, nz = same ? Math.sin(i * 2.399 + j) : dz / d;
         const sa = 0.5 + (b.strength - a.strength) * 0.3, sb = 1 - sa;
         a.pos.x -= nx * push * 2 * sa; a.pos.z -= nz * push * 2 * sa;
         b.pos.x += nx * push * 2 * sb; b.pos.z += nz * push * 2 * sb;

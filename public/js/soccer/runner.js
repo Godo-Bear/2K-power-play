@@ -6,7 +6,7 @@ import { NetMatch } from './netmatch.js';
 import { STEP, P } from './sim/core.js';
 import { SoccerView } from './view.js';
 import { SoccerHUD, esc } from './hud.js';
-import { SoccerControls, ACTIONS, ACTION_NAME, keyName } from './controls.js';
+import { SoccerControls, ACTIONS, ACTION_NAME, keyName, loadBindings, saveBindings, defaultBindings } from './controls.js';
 import { sfx } from '../audio.js';
 
 // Radar dots must stand out on the dark green and from each other: the brightest of each kit's colours
@@ -388,17 +388,62 @@ export class SoccerRunner {
     draw();
   }
   openControls(back) {
-    const b = this.controls.bind;
+    const b = loadBindings();
     this.openOverlay('controls', `
       <h2>Controls</h2>
+      <p class="hint">Click a key or button, then press the new one (Esc cancels).</p>
       <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Controller</th></tr>
         <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td></tr>
-        ${ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td>${esc(keyName(b.keys[a]))}</td><td>${PAD_NAME[b.pad[a]] || b.pad[a]}${a === 'skill' ? ' / right stick' : ''}</td></tr>`).join('')}
+        ${ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-rk="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-rp="${a}">${PAD_NAME[b.pad[a]] || b.pad[a]}</button>${a === 'skill' ? ' / right stick' : ''}</td></tr>`).join('')}
         <tr><td>Pause</td><td>Esc / P</td><td>Start</td></tr><tr><td>Camera</td><td>C</td><td>Back</td></tr>
       </table>
       <p class="hint">Hold pass or shoot for more power. Finesse + shoot curls it, jockey + shoot chips it. On defence: pass contains, lob tackles, shoot slides, through brings the keeper out.</p>
-      <div class="soc-row end"><button type="button" class="soc-btn primary" data-a="back">Back</button></div>`);
-    this.controlsBack = back;
+      <div class="soc-row end"><button type="button" class="soc-btn" data-reset>Reset to default</button><button type="button" class="soc-btn primary" data-a="back">Back</button></div>`, (el) => {
+      const again = () => { this.stopRebind(); this.openControls(back); };
+      el.querySelectorAll('[data-rk]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation(); this.stopRebind();
+        btn.textContent = 'Press a key…';
+        const act = btn.dataset.rk;
+        this.rebindKey = (ev) => {
+          ev.preventDefault(); ev.stopPropagation();
+          const code = ev.code;
+          if (code !== 'Escape' && !/^Key[WASD]$|^Arrow/.test(code) && code !== 'KeyP' && code !== 'KeyC') {
+            const nb = loadBindings();
+            const clash = ACTIONS.find((x) => x !== act && nb.keys[x] === code);
+            if (clash) nb.keys[clash] = nb.keys[act];
+            nb.keys[act] = code; saveBindings(nb);
+          }
+          again();
+        };
+        window.addEventListener('keydown', this.rebindKey, true);
+      }));
+      el.querySelectorAll('[data-rp]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation(); this.stopRebind();
+        btn.textContent = 'Press a button…';
+        const act = btn.dataset.rp, t0 = performance.now();
+        const pads = () => { const g = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((p) => p && p.connected); return g ? g.buttons.map((x) => x.pressed) : []; };
+        let prev = pads();
+        this.rebindPad = setInterval(() => {
+          const now = pads();
+          const i = now.findIndex((p, k) => p && !prev[k]);
+          prev = now;
+          if (i < 0 || i === 9 || i === 8 || (i >= 12 && i <= 15)) { if (performance.now() - t0 > 8000) again(); return; }
+          const nb = loadBindings();
+          const clash = ACTIONS.find((x) => x !== act && nb.pad[x] === i);
+          if (clash) nb.pad[clash] = nb.pad[act];
+          nb.pad[act] = i; saveBindings(nb);
+          again();
+        }, 50);
+      }));
+      el.querySelector('[data-reset]').addEventListener('click', (e) => { e.stopPropagation(); saveBindings(defaultBindings()); again(); });
+    });
+    this.controlsBack = () => { this.stopRebind(); back(); };
+  }
+  // stop listening for a new key or button, and use whatever is saved now
+  stopRebind() {
+    if (this.rebindKey) { window.removeEventListener('keydown', this.rebindKey, true); this.rebindKey = null; }
+    if (this.rebindPad) { clearInterval(this.rebindPad); this.rebindPad = null; }
+    this.controls.bind = loadBindings();
   }
   openOverlay(kind, html, wire) {
     if (!this.overEl) {
@@ -476,6 +521,7 @@ export class SoccerRunner {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopRebind();
     this.controls.stop();
     this.controls.setTouchVisible(false);
     this.hud.dispose();

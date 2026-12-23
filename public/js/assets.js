@@ -142,7 +142,7 @@ function tintColor(player, kind) {
     case 'shorts': return player.team.shortsColor || player.team.jerseyColor;
     case 'skin': return player.data.skin;
     case 'hair': return player.data.hairStyle === 0 ? player.data.skin : player.data.hair; // style 0 = bald
-    case 'shoe': return player.sport === 'soccer' ? (player.data.shoeUpper || '#111111') : player.index % 2 ? '#ffffff' : player.team.data.secondary;
+    case 'shoe': return player.sport === 'soccer' || player.sport === 'golf' ? (player.data.shoeUpper || '#111111') : player.index % 2 ? '#ffffff' : player.team.data.secondary;
     default: return null;
   }
 }
@@ -375,9 +375,94 @@ function addSoccerLook(mat, part, player) {
   if (part === 'jersey') mat.side = THREE.DoubleSide;
 }
 
+// Golf clothes: a polo shirt (short sleeves, a collar and cuffs in the trim colour, sometimes a chest band or stripes),
+// full-length trousers with a belt, and short socks above the shoes.
+// pattern: 0 plain, 1 stripes, 2 a chest band, 3 pinstripes, 4 colour-blocked shoulders
+function addGolfLook(mat, part, player) {
+  const team = player.team || {};
+  const U = {
+    uShirt: { value: kitCol(team.jerseyColor || '#ffffff') }, uTrim: { value: kitCol(team.trimColor || '#1b1c20') },
+    uPants: { value: kitCol(team.shortsColor || '#2b2f38') }, uSock: { value: kitCol(team.sockColor || '#f2f2f2') },
+    uBelt: { value: kitCol(team.beltColor || '#17171a') }, uPat: { value: team.pattern || 0 }, uPat2: { value: kitCol(team.patternColor || team.trimColor || '#1b1c20') },
+  };
+  const frag = {
+    leg: `
+      float lookCloth = 0.0;
+      if (vBind.y > 11.5) {
+        // trousers to the ankle, with a soft fold or two where they break over the shoe and behind the knee
+        float fold = 0.94 + 0.04 * sin(vBind.y * 0.9 + vBind.z * 0.3) + 0.03 * smoothstep(18.0, 12.0, vBind.y);
+        diffuseColor.rgb = uPants * fold;
+        lookCloth = 1.0;
+      } else if (vBind.y > 6.0) { diffuseColor.rgb = uSock; lookCloth = 1.0; }`,
+    arm: `
+      float lookCloth = 0.0;
+      float ax = abs(vBind.x);
+      if (ax > 15.5 && ax < 33.5) discard;                                // under the polo's sleeve`,
+    jersey: `
+      float lookCloth = 0.0;
+      float jx = abs(vBind.x);
+      float pat = 0.0;
+      if (uPat > 0.5 && uPat < 1.5) pat = step(0.62, fract(vBind.y / 7.5));
+      else if (uPat > 1.5 && uPat < 2.5) pat = step(abs(vBind.y - 128.0), 4.5);
+      else if (uPat > 2.5 && uPat < 3.5) pat = step(0.86, fract(vBind.y / 3.4));
+      else if (uPat > 3.5) pat = step(141.0, vBind.y + jx * 0.35);
+      if (jx > 19.0 && uPat < 3.5) pat = 0.0;                             // plain sleeves
+      diffuseColor.rgb = mix(uShirt, uPat2, pat);
+      if (jx > 31.8) diffuseColor.rgb = uTrim;                            // the cuffs
+      if (vBind.y > 151.2 && jx < 9.0) diffuseColor.rgb = uTrim;          // the collar
+      if (vBind.z > 0.0 && jx < 1.6 && vBind.y > 138.0 && vBind.y < 151.2) diffuseColor.rgb = uShirt * 0.82;   // the placket
+      lookCloth = 1.0;`,
+    shorts: `
+      float lookCloth = 1.0;
+      diffuseColor.rgb = uPants * (0.95 + 0.04 * sin(vBind.y * 0.8 + vBind.x * 0.2));
+      if (vBind.y > 102.8) {
+        diffuseColor.rgb = uBelt;                                         // the belt, with its buckle at the front
+        if (vBind.z > 0.0 && abs(vBind.x) < 2.6) diffuseColor.rgb = vec3(0.72, 0.7, 0.62);
+      }`,
+  }[part];
+  // the model's thighs are its shorts and its lower legs are bare skin: for trousers, the lower leg is pushed out into a
+  // straight trouser leg (breaking over the shoe) and the bottom of the shorts drawn in to meet it at the knee
+  const shapeHead = `
+    vec2 golfAxis(vec3 p, float x) { return vec2(x * (p.x >= 0.0 ? 1.0 : -1.0), -4.0); }
+    vec3 golfShape(vec3 p, out vec2 nd, out float k) {
+      nd = vec2(0.0, 1.0); k = 0.0;
+      ${part === 'leg' ? `
+      vec2 ax = golfAxis(p, 8.3), d = p.xz - ax;
+      float r0 = length(d);
+      if (r0 > 0.01) nd = d / r0;
+      float tr = mix(6.4, 7.5, smoothstep(14.0, 56.0, p.y)) + 0.45 * (1.0 - smoothstep(10.5, 15.0, p.y));
+      k = smoothstep(9.8, 12.2, p.y);
+      p.xz = mix(p.xz, ax + nd * mix(tr, r0, 0.12), k);` : part === 'shorts' ? `
+      vec2 ax = golfAxis(p, 9.1), d = p.xz - ax;
+      float r0 = length(d);
+      if (r0 > 0.01) nd = d / r0;
+      float pull = (1.0 - smoothstep(57.0, 78.0, p.y)) * step(0.3, abs(p.x));
+      p.xz = mix(p.xz, ax + nd * min(r0, 8.1), pull * 0.85);
+      k = pull * 0.5;` : ''}
+      return p;
+    }`;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    const shape = part === 'leg' || part === 'shorts';
+    sh.vertexShader = sh.vertexShader.replace('void main() {', `varying vec3 vBind;\n${shape ? shapeHead : ''}\nvoid main() {`);
+    if (shape) {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  { vec2 nd; float k; golfShape(position, nd, k); objectNormal = normalize(mix(objectNormal, vec3(nd.x, 0.0, nd.y), k)); }')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBind = position;\n  { vec2 nd; float k; transformed = golfShape(position, nd, k); }');
+    } else sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBind = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'varying vec3 vBind;\nuniform vec3 uShirt, uTrim, uPants, uSock, uBelt, uPat2;\nuniform float uPat;\nvoid main() {')
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${frag}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.95, lookCloth);');
+  };
+  mat.customProgramCacheKey = () => `golf-${part}`;
+  if (part === 'jersey') mat.side = THREE.DoubleSide;
+}
+
 // part: 'leg' | 'arm' | 'jersey' | 'shorts'
 function addLook(mat, part, look, player) {
   if (player.sport === 'soccer') { addSoccerLook(mat, part, player); return; }
+  if (player.sport === 'golf') { addGolfLook(mat, part, player); return; }
   const team = player.team || {};
   const sock = look.sockStyle === 'white' ? KIT_WHITE : look.sockStyle === 'black' ? KIT_BLACK : (team.jerseyColor || KIT_WHITE);
   const trim = team.trimColor || '#35f0ff';
@@ -435,7 +520,7 @@ function tintModel(model, cfg, fake) {
   const isRef = !!(fake.team && fake.team.data && fake.team.data.id === 'REF');
   const look = fake.look || lookOf(fake.data, fake.team && fake.team.data);
   if (isRef) Object.assign(look, { sockStyle: 'black', socks: 'crew', wrist: 0, sleeve: 0 });   // officials: plain black socks, a shirt with sleeves
-  if (fake.sport === 'soccer') Object.assign(look, { wrist: 0, sleeve: 0 });
+  if (fake.sport === 'soccer' || fake.sport === 'golf') Object.assign(look, { wrist: 0, sleeve: 0 });
   fake.look = look;
   model.traverse((o) => {
     if (!o.isMesh) return;

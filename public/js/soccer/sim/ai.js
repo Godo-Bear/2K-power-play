@@ -53,7 +53,9 @@ function shape(m, t) {
     const isBack = role === 'CB' || role === 'LB' || role === 'RB';
     if (isBack && ph < 0.5) { u = Math.max(0.045, Math.min(u, bu - 0.03)); lineSum += u; lineN++; }
     // forwards stay onside while we build up
-    if ((role === 'ST' || role === 'LW' || role === 'RW' || role === 'CAM') && ph > 0.4) u = Math.min(u, offU - 0.012);
+    // (the playmaker sits a few yards off the line, behind the striker, not on top of them)
+    if ((role === 'ST' || role === 'LW' || role === 'RW') && ph > 0.4) u = Math.min(u, offU - 0.012);
+    if (role === 'CAM' && ph > 0.4) u = Math.min(u, offU - 0.06);
     u = clamp(u, 0.04, 0.95);
     v = clamp(v, -0.93, 0.93);
     t.shape[i] = { u, v, x: t.x(u), z: t.z(v), back: isBack };
@@ -62,6 +64,15 @@ function shape(m, t) {
   if (lineN > 1 && ph < 0.5) {
     const line = lineSum / lineN;
     t.on.forEach((p, i) => { if (!p.off && t.shape[i] && t.shape[i].back) { t.shape[i].u = lerp(t.shape[i].u, line, 0.7); t.shape[i].x = t.x(t.shape[i].u); } });
+  }
+  // nobody shares a spot: team-mates whose places come out on top of each other spread across the pitch
+  const sh = t.shape;
+  for (let a = 0; a < sh.length; a++) for (let b = a + 1; b < sh.length; b++) {
+    const A = sh[a], B = sh[b];
+    if (!A || !B || (A.x - B.x) ** 2 + (A.z - B.z) ** 2 >= 9) continue;
+    const s = A.v <= B.v ? -0.045 : 0.045;
+    A.v = clamp(A.v + s, -0.93, 0.93); B.v = clamp(B.v - s, -0.93, 0.93);
+    A.z = t.z(A.v); B.z = t.z(B.v);
   }
 }
 

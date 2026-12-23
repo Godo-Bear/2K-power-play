@@ -1,7 +1,8 @@
-# 2K Power Play 🏀⚽
+# 2K Power Play 🏀⚽⛳
 
-A modern 3D sports game that runs in the browser: **basketball** and **soccer**. It's an original game with fictional
-leagues (16 basketball teams, 20 soccer clubs in two divisions), built with Three.js and deployed on Cloudflare Workers.
+A modern 3D sports game that runs in the browser: **basketball**, **soccer** and **golf**. It's an original game with
+fictional leagues (16 basketball teams, 20 soccer clubs in two divisions, four golf tours and 12 courses), built with
+Three.js and deployed on Cloudflare Workers.
 Pick a sport on the first screen.
 
 ## Features
@@ -91,6 +92,32 @@ tackle, slide and rush the keeper. Gamepads use the usual football layout; touch
 
 **Checks**: `npm run soccer-check` plays whole matches with the engine (no browser needed) and fails on NaN positions,
 stuck play, players inside each other, rules that never fire, or an online copy that drifts from the server's match.
+
+## Golf
+
+**Modes**
+- **Quick round**: pick one of 12 fictional courses (parkland, links, desert, coastal, mountain, tropical and heathland), 3, 9
+  or 18 holes, up to three tour pros to play with, stroke play or match play, the wind and the green speed
+- **Career**: create a golfer and a play style, start on the Challenger Tour and work up through the International Series to
+  the Power Play Tour: tour points and prize money every week, a world ranking, skill points to spend, promotion at the end of
+  each season, invitations to the majors and an offer from the Apex League
+- **The Majors**: The Summit Invitational, The National Open, The Royal Links Open and The Power Play Championship, played as a
+  full event or from the final round, three shots back
+- **Apex League**: a team season: 12 teams of four, the best three scores count
+- **Challenges**: closest to the pin, long drive, putting, bunker shots, eagle chances and the island green, with medals
+- **Practice**: play any hole on any course again and again
+- **Online**: a round with up to three friends; the server plays every shot, so nobody's screen decides where a ball goes
+
+**Playing**: the caddie suggests a club and a line; aim, choose the club, draw or fade and spin, then the three-press swing meter
+(start, power, strike). On the green, the slope grid shows the break. Water, out of bounds and unplayable lies cost a stroke.
+
+**Controls** (remappable in Golf, Controls, or from the pause menu): ←/→ aim (Shift for fine aim), ↑/↓ club, Q/E draw/fade,
+Z/X spin, Space three times to swing, V camera, G slope grid, Tab scorecard. Touch: drag to aim, tap the club, tap SWING.
+
+**Checks**: `npm run golf-check` plays rounds on every course with the real physics and rules (no browser needed) and fails on
+holes that can't be built, balls left off the course, in the water or inside trees, scorecards that don't add up, scores far
+from what golfers of each level shoot, the online round accepting shots out of turn or drifting from the server's, and tour
+schedules or fields that don't add up.
 
 ## Controls (defaults, all remappable in the Controls menu)
 
@@ -288,10 +315,16 @@ public/
   js/soccer/runner.js, hud.js, controls.js the match screen: game loop, HUD and menus, keyboard/gamepad/touch
   js/soccer/app.js, modes.js, league.js    soccer home screen, the modes, seasons and transfers
   js/soccer/online.js, netmatch.js         online rooms, and drawing the server's match
+  golf.css                  golf screens
+  js/golf/sim/              golf engine (no page needed): course building, ball flight and roll, clubs, the rules, the caddie
+  js/golf/view.js, golfer.js the 3D course (terrain, trees, water, gallery, flag) and the golfer with swing animations
+  js/golf/runner.js, hud.js, controls.js   the round screen: turns, aiming, the swing meter, cameras, HUD, controls
+  js/golf/app.js, modes.js, tour.js, golfers.js   golf home screen, the modes, the tours and their golfers
+  js/golf/online.js         online golf rooms
 src/worker.js               Cloudflare Worker: static site, accounts, online rooms (lobby relay, then the server-run match)
 src/sim/                    the game modules set up to run on the server (a stand-in page, and "three" for the bundle);
-                            soccer-server.js runs online soccer matches
-scripts/                    glitch-check.mjs (basketball), soccer-check.mjs, check-assets.mjs
+                            soccer-server.js runs online soccer matches, golf-server.js online rounds of golf
+scripts/                    glitch-check.mjs (basketball), soccer-check.mjs, golf-check.mjs, check-assets.mjs
 ```
 
 ## 3D model credits

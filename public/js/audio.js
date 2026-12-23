@@ -143,6 +143,31 @@ export const sfx = {
     notes.forEach((f, i) => { tone(f, 0.42, 'sawtooth', 0.028, null, i * 0.45); noiseBurst(0.4, 650, 'bandpass', 0.03, 0.9); });
     setTimeout(() => sfx.clap(3), 2800);
   },
+  // golf: the strike (a driver's crack, an iron's crisp click, a putter's tock), the swish of the swing, the ball landing,
+  // rattling into the cup, finding water or the trees, and the gallery's applause; birdsong between shots
+  strike(kind = 'iron', p = 1) {
+    if (kind === 'wood') { tone(1700, 0.08, 'triangle', 0.16 * p, 700); noiseBurst(0.06, 5200, 'highpass', 0.32 * p, 0.8); tone(240, 0.12, 'sine', 0.3 * p, 120); }
+    else if (kind === 'putt') { tone(1050, 0.05, 'sine', 0.16 * p, 760); noiseBurst(0.02, 2600, 'bandpass', 0.08 * p, 2); }
+    else if (kind === 'sand') { noiseBurst(0.32, 1700, 'bandpass', 0.3 * p, 0.6); tone(150, 0.1, 'sine', 0.2 * p, 80); }
+    else { noiseBurst(0.035, 4200, 'bandpass', 0.42 * p, 1.6); tone(380, 0.07, 'sine', 0.24 * p, 190); noiseBurst(0.12, 900, 'lowpass', 0.12 * p); }
+  },
+  whoosh(p = 1) { noiseBurst(0.22, 1500 + 900 * p, 'bandpass', 0.1 + 0.12 * p, 0.7); },
+  land(soft = 0.5) { tone(95 + soft * 40, 0.08, 'sine', 0.16 + 0.1 * soft, 60); noiseBurst(0.05, 600, 'lowpass', 0.08 + 0.06 * soft); },
+  cup() { [0, 0.06, 0.13, 0.2].forEach((d, i) => tone(1500 - i * 180, 0.06, 'triangle', 0.09 - i * 0.015, 1100, d)); tone(380, 0.18, 'sine', 0.1, 200, 0.24); },
+  lip() { tone(1400, 0.05, 'triangle', 0.08, 900); tone(900, 0.07, 'triangle', 0.05, 700, 0.05); },
+  splash() { noiseBurst(0.6, 1100, 'lowpass', 0.38, 0.6); noiseBurst(0.25, 3000, 'bandpass', 0.12, 0.8); },
+  leaves() { noiseBurst(0.4, 2600, 'bandpass', 0.16, 0.5); tone(240, 0.06, 'square', 0.04, 150); },
+  knock() { tone(330, 0.09, 'triangle', 0.2, 180); noiseBurst(0.05, 1400, 'bandpass', 0.14); },
+  applause(n = 1) {
+    if (!ctx || quiet) return;
+    const claps = Math.round(14 + 40 * n);
+    for (let i = 0; i < claps; i++) setTimeout(() => noiseBurst(0.05, 1800 + Math.random() * 1600, 'bandpass', 0.05 + 0.07 * n * Math.random(), 1.3), Math.random() * (1300 + 900 * n));
+  },
+  birds() {
+    if (!ctx || quiet) return;
+    const f = 2600 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < n; i++) tone(f * (1 + Math.random() * 0.12), 0.07 + Math.random() * 0.05, 'sine', 0.018, f * (1.25 + Math.random() * 0.3), i * (0.09 + Math.random() * 0.05));
+  },
   groan() {
     if (!crowdGain || quiet) return;
     const t = ctx.currentTime;

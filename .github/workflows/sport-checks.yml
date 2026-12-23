@@ -1,0 +1,20 @@
+name: Soccer and golf checks
+
+# Plays soccer matches and golf rounds with the real engines (no browser) and fails on stuck play, broken rules, balls
+# off the course, scorecards that don't add up, or an online game whose browser copy drifts from the server's.
+on:
+  push:
+    paths: ['public/js/soccer/**', 'public/js/golf/**', 'src/sim/**', 'scripts/soccer-check.mjs', 'scripts/golf-check.mjs']
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run golf-check
+      - run: npm run soccer-check

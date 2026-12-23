@@ -861,7 +861,7 @@ window.addEventListener('keydown', (e) => {
 let padNavPrev = {};
 function padMenuNav() {
   const gp = firstGamepad();
-  if (!gp || !shown() || capture || (soccer && soccer.capturing())) { padNavPrev = {}; return; }
+  if (!gp || !shown() || capture || (soccer && soccer.capturing()) || (golf && golf.capturing())) { padNavPrev = {}; return; }
   const now = {
     next: gp.buttons[15]?.pressed || gp.buttons[13]?.pressed || gp.axes[0] > 0.6 || gp.axes[1] > 0.6,
     prev: gp.buttons[14]?.pressed || gp.buttons[12]?.pressed || gp.axes[0] < -0.6 || gp.axes[1] < -0.6,
@@ -2292,11 +2292,12 @@ function startOnlineGuest(m) {
 const teamIdx = (v, fallback) => (Number.isInteger(v) && v >= 0 && v < TEAMS.length ? v : fallback);
 function netMessage(o, m, slot = 0) {
   // a soccer room (its code typed in here by mistake): say so, and leave it
-  if ((m.k === 'lobby' && m.sport === 'soccer') || m.k === 'sstart') {
-    if (!o.playing) { openOnline(); onlineError('That code is for a soccer room. Open Soccer, then Online, to join it.'); }
+  if ((m.k === 'lobby' && (m.sport === 'soccer' || m.sport === 'golf')) || m.k === 'sstart' || m.k === 'gstart') {
+    const golfRoom = m.sport === 'golf' || m.k === 'gstart';
+    if (!o.playing) { openOnline(); onlineError(golfRoom ? 'That code is for a golf room. Open Golf, then Online, to join it.' : 'That code is for a soccer room. Open Soccer, then Online, to join it.'); }
     return;
   }
-  if (m.k === 'hello' && m.sport === 'soccer') return;
+  if (m.k === 'hello' && (m.sport === 'soccer' || m.sport === 'golf')) return;
   if (m.k === 'lobby' && o.role === 'guest' && !o.playing) {
     o.home = teamIdx(m.home, o.home ?? 0); o.away = teamIdx(m.away, o.away ?? 1); o.q = [1, 2, 3, 5].includes(Number(m.q)) ? Number(m.q) : 2;
     if (m.seats) { o.seats = {}; for (const [s, side, pos, name] of m.seats) o.seats[s] = { side, pos, name }; }
@@ -3429,6 +3430,7 @@ function frame() {
   }
   // Soccer has the screen (its menus, its live stadium, its matches): basketball sits still underneath
   if (soccer && soccer.active) { soccer.frame(dt, rawDt); return; }
+  if (golf && golf.active) { golf.frame(dt, rawDt); return; }
   // Signing in or choosing a sport: those screens cover everything, so the basketball demo behind them is not run or drawn
   const top = mode === 'menu' && shown();
   if (top && (top.id === 'sports' || top.id === 'login')) return;
@@ -3565,6 +3567,39 @@ $('#spSoccer').addEventListener('click', async () => {
   soccer.open();
   musicMaybe();
 });
+// Golf the same way
+let golf = null, golfLoading = false;
+$('#spGolf').addEventListener('click', async () => {
+  initAudio(); sfx.select();
+  if (golfLoading) return;
+  const label = $('#spGolf small');
+  if (!golf) {
+    golfLoading = true;
+    label.textContent = 'Loading…';
+    try {
+      const mod = await import('./golf/app.js');
+      golf = mod.createGolf({
+        renderer, envTex, show,
+        back: () => { show('sports'); musicMaybe(); },
+        restore: () => { applyQuality(); applyBrightness(); },
+        gfx: () => (TIERS[settings.gfx] ? settings.gfx : 'high'),
+        usingPad: () => input.usingGamepad,
+        music: () => audioReady() && settings.music && !settings.mute,
+        user: () => (auth && auth.user) || null,
+        token: () => (auth && !auth.offline && auth.token) || null,
+      });
+    } catch (e) {
+      console.error('golf failed to load', e);
+      label.textContent = 'Could not load: try again';
+      golfLoading = false;
+      return;
+    }
+    golfLoading = false;
+    label.textContent = 'Play now';
+  }
+  golf.open();
+  musicMaybe();
+});
 $('#hubSports').addEventListener('click', () => { sfx.menu(); show('sports'); });
 $('#giftOk').addEventListener('click', () => { sfx.select(); $('#giftModal').hidden = true; renderHome(); });
 
@@ -3683,7 +3718,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 // Debug handle for testing in the browser console
 window.pph = {
   manual: false, input, Season, portrait, camera, auth, gfxStats, renderer, getContest: () => contest,
-  get game() { return game; }, get soccer() { return soccer; }, get online() { return online; }, get tutorial() { return tutorial; }, get session() { return session; }, get intro() { return intro; }, get scene() { return scene; }, get renderScale() { return renderScale; }, get sceneTarget() { return composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null; },
+  get game() { return game; }, get soccer() { return soccer; }, get golf() { return golf; }, get online() { return online; }, get tutorial() { return tutorial; }, get session() { return session; }, get intro() { return intro; }, get scene() { return scene; }, get renderScale() { return renderScale; }, get sceneTarget() { return composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null; },
   watch: (code) => watchGame(code),
   startEvent: (id) => startEvent(id),
   endIntro,
