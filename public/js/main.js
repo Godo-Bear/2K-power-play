@@ -1049,8 +1049,9 @@ let swallow = null; // event type to cancel right after a mouse capture, so the 
 window.addEventListener('mousedown', (e) => {
   if (!capture || capture.kind !== 'key') return;
   // Clicking another control (Done, Reset...) cancels instead of binding
+  // (another box too: that one starts waiting instead, so changing your mind never binds Left Click)
   const btn = e.target.closest && e.target.closest('button');
-  if (btn && !btn.classList.contains('bind')) { stopCapture(); renderRemap(); return; }
+  if (btn && btn !== capture.el) { const c = capture; stopCapture(); setTimeout(() => { c.el.textContent = keyName(bindings.keys[c.action][c.slot]); }, 250); return; }
   e.preventDefault(); e.stopPropagation();
   setKey(capture.action, capture.slot, `Mouse${e.button}`);
   swallow = { type: e.button === 0 ? 'click' : e.button === 2 ? 'contextmenu' : 'auxclick', x: e.clientX, y: e.clientY };

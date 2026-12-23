@@ -1,5 +1,6 @@
 // Golf controls: the keys and controller buttons for each action, which you can change (saved in this browser and in
 // your account). The runner reads them; the Controls pages (from the golf menu and the pause menu) change them.
+import { captureMouse, mouseName } from '../mousebind.js';
 export const ACTIONS = ['swing', 'aimLeft', 'aimRight', 'clubUp', 'clubDown', 'draw', 'fade', 'lowspin', 'backspin', 'view', 'grid', 'card', 'cancel', 'fine'];
 export const ACTION_NAME = {
   swing: 'Swing (hold and let go; classic meter: 3 presses)', aimLeft: 'Aim left', aimRight: 'Aim right', clubUp: 'Longer club / putt', clubDown: 'Shorter club / putt',
@@ -15,7 +16,7 @@ const KEY_DEF = {
 // controller buttons (standard layout): A swing, B cancel, X shape, Y spin, LB/RB club, LT fine, RT view, Back card
 const PAD_DEF = { swing: 0, cancel: 1, draw: 2, lowspin: 3, clubDown: 4, clubUp: 5, fine: 6, view: 7, card: 8, aimLeft: 14, aimRight: 15, fade: -1, backspin: -1, grid: 10 };
 export const PAD_NAME = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'];
-export const keyName = (c) => (!c ? '—' : c.replace(/^Key/, '').replace(/^Digit/, '').replace('ShiftLeft', 'Shift').replace('ShiftRight', 'R-Shift').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→').replace('Backspace', '⌫ Backspace'));
+export const keyName = (c) => (!c ? '—' : mouseName(c) || c.replace(/^Key/, '').replace(/^Digit/, '').replace('ShiftLeft', 'Shift').replace('ShiftRight', 'R-Shift').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→').replace('Backspace', '⌫ Backspace'));
 export const padName = (i) => (i == null || i < 0 ? '—' : PAD_NAME[i] ?? `Button ${i}`);
 const KEY = 'pph-golf-bindings';
 export function loadBindings() {
@@ -56,21 +57,24 @@ export function controlsTable(el, onCapture = () => {}) {
       <td><button type="button" class="soc-btn" data-a="${a}" data-s="0">${keyName(b.keys[a][0])}</button></td>
       <td><button type="button" class="soc-btn" data-a="${a}" data-s="1">${keyName(b.keys[a][1])}</button></td>
       <td><button type="button" class="soc-btn" data-a="${a}" data-pad>${padName(b.pad[a])}</button></td></tr>`).join('')}</table>
-      <p class="hint">Click a box, then press the new key or button (Esc cancels, Delete clears a spare key). The left stick always aims; Start and Esc pause.</p>
+      <p class="hint">Click a box, then press the new key, click a mouse button or turn the wheel, or press a controller button (Esc cancels, Delete clears a spare key). The left stick always aims; Start and Esc pause.</p>
       <div class="soc-row"><button type="button" class="soc-btn" data-reset>Reset to default</button></div>`;
     el.querySelectorAll('[data-a]').forEach((btn) => btn.addEventListener('click', (e) => {
       e.stopPropagation();
       stop();
-      btn.textContent = btn.dataset.pad != null ? 'Press a button…' : 'Press a key…';
+      btn.textContent = btn.dataset.pad != null ? 'Press a button…' : 'Press a key, click or scroll…';
       btn.classList.add('on');
-      cap = { act: btn.dataset.a, slot: Number(btn.dataset.s || 0), pad: btn.dataset.pad != null, prev: padButtons(), t: performance.now() };
+      const c = cap = { act: btn.dataset.a, slot: Number(btn.dataset.s || 0), pad: btn.dataset.pad != null, prev: padButtons(), t: performance.now() };
       onCapture(true);
       if (cap.pad) padTimer = setInterval(pollPad, 50);
+      // a mouse button or a turn of the wheel can be the new control too; a click on another button just cancels
+      else c.stopMouse = captureMouse(btn, (code) => { if (cap !== c) return; stop(); setKey(b, c.act, c.slot, code); render(); },
+        () => { if (cap === c) stop(); btn.textContent = keyName(b.keys[c.act][c.slot]); btn.classList.remove('on'); });
     }));
     el.querySelector('[data-reset]').addEventListener('click', () => { b = defaultBindings(); saveBindings(b); render(); });
   };
   const padButtons = () => { const g = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((p) => p && p.connected); return g ? g.buttons.map((x) => x.pressed) : []; };
-  function stop() { cap = null; clearInterval(padTimer); onCapture(false); }
+  function stop() { if (cap && cap.stopMouse) cap.stopMouse(); cap = null; clearInterval(padTimer); onCapture(false); }
   function pollPad() {
     if (!cap || !cap.pad) return;
     const now = padButtons();

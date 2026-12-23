@@ -10,6 +10,7 @@ import { esc } from './hud.js';
 import * as L from './league.js';
 import * as Modes from './modes.js';
 import { loadBindings, saveBindings, defaultBindings, ACTIONS, ACTION_NAME, keyName } from './controls.js';
+import { captureMouse } from '../mousebind.js';
 import { sfx, startMusic, stopMusic, initAudio } from '../audio.js';
 import * as Pass from '../pass.js';
 
@@ -293,16 +294,19 @@ export function createSoccer(ctx) {
     const b = loadBindings();
     const rows = ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-key="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-pad="${a}">${esc(PAD_NAME[b.pad[a]] ?? b.pad[a])}</button></td></tr>`).join('');
     page('Controls', `
-      <p class="hint">Click a key or button, then press the new one. Move with WASD or the arrows (left stick on a controller). Esc / P pauses, C changes the camera.</p>
+      <p class="hint">Click a box, then press the new key, click a mouse button or turn the wheel (or press a controller button). Move with WASD or the arrows (left stick on a controller). Esc / P pauses, C changes the camera.</p>
       <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Controller</th></tr>${rows}</table>
       <p class="hint" style="margin-top:10px">Attack: hold pass or shoot for power · finesse + shoot curls it · jockey + shoot chips it · skill move + a direction beats a man.<br>
       Defence: hold pass to contain · lob is a standing tackle · shoot is a sliding tackle · finesse sends a team-mate to press · through brings the keeper out · switch changes player.</p>
       <div class="soc-row end"><button type="button" class="soc-btn" data-reset>Reset to default</button><button type="button" class="soc-btn primary" data-done>Done</button></div>`, back, (el) => {
       el.querySelectorAll('[data-key]').forEach((btn) => btn.addEventListener('click', () => {
-        btn.textContent = 'Press a key…';
-        capture = { kind: 'key', act: btn.dataset.key, done: () => openControls(back) };
+        cancelCapture();
+        btn.textContent = 'Press a key, click or scroll…';
+        const c = capture = { kind: 'key', act: btn.dataset.key, done: () => openControls(back) };
+        c.stopMouse = captureMouse(btn, (code) => { if (capture === c) bindKey(c, code); }, () => { if (capture === c) capture = null; btn.textContent = keyName(loadBindings().keys[c.act]); });
       }));
       el.querySelectorAll('[data-pad]').forEach((btn) => btn.addEventListener('click', () => {
+        cancelCapture();
         btn.textContent = 'Press a button…';
         capture = { kind: 'pad', act: btn.dataset.pad, t: performance.now(), prev: padButtons(), done: () => openControls(back) };
       }));
@@ -311,17 +315,27 @@ export function createSoccer(ctx) {
     });
   }
   const padButtons = () => { const g = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((p) => p && p.connected); return g ? g.buttons.map((x) => x.pressed) : []; };
+  // a box waiting for a key stops waiting (another box was clicked, or the page changed)
+  function cancelCapture() {
+    if (capture && capture.stopMouse) capture.stopMouse();
+    capture = null;
+  }
+  // set a key or mouse button for an action; one already used elsewhere swaps, so no action is left without a control
+  function bindKey(c, code) {
+    if (c.stopMouse) c.stopMouse();
+    capture = null;
+    if (code !== 'Escape' && !/^Key[WASD]$|^Arrow/.test(code) && code !== 'KeyP' && code !== 'KeyC') {
+      const b = loadBindings();
+      const clash = ACTIONS.find((a) => a !== c.act && b.keys[a] === code);
+      if (clash) b.keys[clash] = b.keys[c.act];
+      b.keys[c.act] = code; saveBindings(b); sfx.select();
+    } else if (code !== 'Escape') toast('That key moves, pauses or changes the camera. Pick another.');
+    c.done();
+  }
   window.addEventListener('keydown', (e) => {
     if (!capture || capture.kind !== 'key') return;
     e.preventDefault(); e.stopPropagation();
-    const c = capture; capture = null;
-    if (e.code !== 'Escape' && !/^Key[WASD]$|^Arrow/.test(e.code) && e.code !== 'KeyP' && e.code !== 'KeyC') {
-      const b = loadBindings();
-      const clash = ACTIONS.find((a) => a !== c.act && b.keys[a] === e.code);
-      if (clash) b.keys[clash] = b.keys[c.act];      // swap, so no action is left without a key
-      b.keys[c.act] = e.code; saveBindings(b); sfx.select();
-    } else if (e.code !== 'Escape') toast('That key moves, pauses or changes the camera. Pick another.');
-    c.done();
+    bindKey(capture, e.code);
   }, true);
   function pollCapture() {
     if (!capture || capture.kind !== 'pad') return;

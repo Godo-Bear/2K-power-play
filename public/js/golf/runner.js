@@ -15,6 +15,7 @@ import { makeGolfer, disposeGolfer, setClub, startSwing, animateGolfer, addressS
 import { GolfHud, fmtDist, yds } from './hud.js';
 import { sfx } from '../audio.js';
 import { loadBindings, actionOfKey, controlsTable, keyName } from './controls.js';
+import { mouseKeys } from '../mousebind.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const CLUB_NAME = { D: 'Driver', '3W': '3 Wood', '5W': '5 Wood', '4H': '4 Hybrid', '5i': '5 Iron', '6i': '6 Iron', '7i': '7 Iron', '8i': '8 Iron', '9i': '9 Iron', PW: 'Pitching W', GW: 'Gap Wedge', SW: 'Sand Wedge', LW: 'Lob Wedge', P: 'Putter' };
@@ -97,7 +98,8 @@ export class GolfRunner {
     };
     // dragging across the screen turns the aim
     const cv = this.env.renderer.domElement;
-    this.onDown = (e) => { if (this.phase === 'aim') this.drag = { x: e.clientX, id: e.pointerId }; };
+    // (a mouse button that is set to a control does that instead of dragging)
+    this.onDown = (e) => { if (e.pointerType === 'mouse' && this.mouseBound(`Mouse${e.button}`)) return; if (this.phase === 'aim') this.drag = { x: e.clientX, id: e.pointerId }; };
     this.onMove = (e) => {
       if (!this.drag || e.pointerId !== this.drag.id || this.phase !== 'aim') return;
       const dx = e.clientX - this.drag.x;
@@ -109,6 +111,9 @@ export class GolfRunner {
     window.addEventListener('keyup', this.onKeyUp);
     this.onBlur = () => this.dropHold();
     window.addEventListener('blur', this.onBlur);
+    // mouse buttons and the wheel on the course work like the keys they are set to (on the Controls page)
+    const fake = (code) => ({ code, target: null, repeat: false, preventDefault() {} });
+    this.offMouse = mouseKeys((c) => this.mouseBound(c), (c) => this.onKeyDown(fake(c)), (c) => this.onKeyUp(fake(c)));
     cv.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
@@ -199,6 +204,8 @@ export class GolfRunner {
       default: break;
     }
   }
+  // is this mouse button or wheel turn set to one of the controls?
+  mouseBound(code) { return !!actionOfKey(this.bind, code); }
   // a hold swing that loses its button (the game paused, or the window lost focus) is called off, not left to overswing
   dropHold() {
     if (this.phase === 'meter' && this.meter && this.meter.style === 'hold') { this.meter = null; this.phase = 'aim'; this.hud.meter(this.meterView()); }
@@ -1119,6 +1126,7 @@ export class GolfRunner {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    if (this.offMouse) { this.offMouse(); this.offMouse = null; }
     this.env.renderer.domElement.removeEventListener('pointerdown', this.onDown);
     window.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);

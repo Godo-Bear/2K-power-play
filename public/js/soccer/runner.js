@@ -7,6 +7,7 @@ import { STEP, P } from './sim/core.js';
 import { SoccerView } from './view.js';
 import { SoccerHUD, esc } from './hud.js';
 import { SoccerControls, ACTIONS, ACTION_NAME, keyName, loadBindings, saveBindings, defaultBindings } from './controls.js';
+import { captureMouse } from '../mousebind.js';
 import { sfx } from '../audio.js';
 
 // Radar dots must stand out on the dark green and from each other: the brightest of each kit's colours
@@ -393,7 +394,7 @@ export class SoccerRunner {
     const b = loadBindings();
     this.openOverlay('controls', `
       <h2>Controls</h2>
-      <p class="hint">Click a key or button, then press the new one (Esc cancels).</p>
+      <p class="hint">Click a box, then press the new key, click a mouse button or turn the wheel (or press a controller button). Esc cancels.</p>
       <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Controller</th></tr>
         <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td></tr>
         ${ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-rk="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-rp="${a}">${PAD_NAME[b.pad[a]] || b.pad[a]}</button>${a === 'skill' ? ' / right stick' : ''}</td></tr>`).join('')}
@@ -404,11 +405,9 @@ export class SoccerRunner {
       const again = () => { this.stopRebind(); this.openControls(back); };
       el.querySelectorAll('[data-rk]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation(); this.stopRebind();
-        btn.textContent = 'Press a key…';
+        btn.textContent = 'Press a key, click or scroll…';
         const act = btn.dataset.rk;
-        this.rebindKey = (ev) => {
-          ev.preventDefault(); ev.stopPropagation();
-          const code = ev.code;
+        const use = (code) => {
           if (code !== 'Escape' && !/^Key[WASD]$|^Arrow/.test(code) && code !== 'KeyP' && code !== 'KeyC') {
             const nb = loadBindings();
             const clash = ACTIONS.find((x) => x !== act && nb.keys[x] === code);
@@ -417,7 +416,10 @@ export class SoccerRunner {
           }
           again();
         };
+        this.rebindKey = (ev) => { ev.preventDefault(); ev.stopPropagation(); use(ev.code); };
         window.addEventListener('keydown', this.rebindKey, true);
+        // a mouse button or a turn of the wheel works too; a click on another button cancels
+        const stopM = this.rebindMouse = captureMouse(btn, use, () => { if (this.rebindMouse === stopM) { this.rebindMouse = null; this.stopRebind(); } btn.textContent = keyName(loadBindings().keys[act]); });
       }));
       el.querySelectorAll('[data-rp]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation(); this.stopRebind();
@@ -445,6 +447,7 @@ export class SoccerRunner {
   stopRebind() {
     if (this.rebindKey) { window.removeEventListener('keydown', this.rebindKey, true); this.rebindKey = null; }
     if (this.rebindPad) { clearInterval(this.rebindPad); this.rebindPad = null; }
+    if (this.rebindMouse) { const m = this.rebindMouse; this.rebindMouse = null; m(); }
     this.controls.bind = loadBindings();
   }
   openOverlay(kind, html, wire) {

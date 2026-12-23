@@ -5,12 +5,13 @@
 // Gamepad (FC layout): A pass / contain, B lob, cross / tackle, X shoot / slide, Y through ball / keeper rush,
 // LB switch player, RB finesse / team-mate contain, LT jockey / shield, RT sprint, R3 or right stick skill move.
 import { BTN } from './sim/core.js';
+import { mouseKeys, mouseName } from '../mousebind.js';
 
 const KEY_DEF = { pass: 'KeyJ', shoot: 'KeyK', lob: 'KeyI', through: 'KeyL', switch: 'KeyQ', finesse: 'KeyE', jockey: 'Space', sprint: 'ShiftLeft', skill: 'KeyR' };
 const PAD_DEF = { pass: 0, lob: 1, shoot: 2, through: 3, switch: 4, finesse: 5, jockey: 6, sprint: 7, skill: 11 };
 export const ACTIONS = ['pass', 'shoot', 'lob', 'through', 'switch', 'finesse', 'jockey', 'sprint', 'skill'];
 export const ACTION_NAME = { pass: 'Pass / contain', shoot: 'Shoot / slide tackle', lob: 'Lob, cross / tackle', through: 'Through ball / keeper rush', switch: 'Switch player', finesse: 'Finesse / team-mate contain', jockey: 'Jockey / shield', sprint: 'Sprint', skill: 'Skill move' };
-const KEY_NAME = (c) => (c || '').replace(/^Key/, '').replace(/^Digit/, '').replace('ShiftLeft', 'Shift').replace('ShiftRight', 'R-Shift').replace('Space', 'Space').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→');
+const KEY_NAME = (c) => mouseName(c) || (c || '').replace(/^Key/, '').replace(/^Digit/, '').replace('ShiftLeft', 'Shift').replace('ShiftRight', 'R-Shift').replace('Space', 'Space').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→');
 export const keyName = KEY_NAME;
 
 export function loadBindings() {
@@ -43,7 +44,7 @@ export class SoccerControls {
       }
       const act = ACTIONS.find((a) => this.bind.keys[a] === e.code);
       if (act || /^(Arrow|Key[WASD])/.test(e.code) || e.code === 'ShiftRight') e.preventDefault();
-      if (down) { if (!this.keys.has(e.code) && act) this.taps[0] |= BTN[act]; this.keys.add(e.code); } else this.keys.delete(e.code);
+      this.press(e.code, down);
     };
     this.onBlur = () => this.keys.clear();
     this.active = false;
@@ -54,13 +55,21 @@ export class SoccerControls {
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', this.onKey);
     window.addEventListener('blur', this.onBlur);
+    // mouse buttons and the wheel work like keys when a control is set to one (on the Controls page)
+    this.offMouse = mouseKeys((c) => ACTIONS.some((a) => this.bind.keys[a] === c), (c) => { this.anyPress = true; this.press(c, true); }, (c) => this.press(c, false));
     this.buildTouch();
+  }
+  // a key (or mouse button) going down or up: a fresh press also counts as a tap, so a quick one is never missed
+  press(code, down) {
+    const act = ACTIONS.find((a) => this.bind.keys[a] === code);
+    if (down) { if (!this.keys.has(code) && act) this.taps[0] |= BTN[act]; this.keys.add(code); } else this.keys.delete(code);
   }
   stop() {
     this.active = false;
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('keyup', this.onKey);
     window.removeEventListener('blur', this.onBlur);
+    if (this.offMouse) { this.offMouse(); this.offMouse = null; }
     this.keys.clear();
     if (this.touchEl) this.touchEl.classList.remove('active');
   }
