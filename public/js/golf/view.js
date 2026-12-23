@@ -39,6 +39,47 @@ function axis(min, max, step, fine0, fine1, fineStep, outer) {
   return [...lo, ...inner, ...hi];
 }
 
+// how steeply the land climbs away from the hole, by course style
+const RISE = { parkland: 0.07, heath: 0.06, links: 0.035, desert: 0.11, coastal: 0.05, tropical: 0.05, mountain: 0.32 };
+// the land beyond the hole levels off (the far ring of hills carries on from there), so the edge of the ground is never
+// a cliff standing against the sky
+const OUT_RUN = 520;
+const outRise = (dOut) => OUT_RUN * (1 - Math.exp(-dOut / OUT_RUN));
+// the height of the ground anywhere: the hole itself, and outside it the land the view draws (the trees out there
+// stand on the same ground)
+const farBase = (H) => H.height(0, 0) - 10 + OUT_RUN * (RISE[H.theme] || 0.06) * 0.92;
+function groundFn(H) {
+  if (H._ground) return H._ground;
+  const B = H.bounds;
+  const rise = RISE[H.theme] || 0.06;
+  const tiltCap = H.theme === 'mountain' ? 80 : 40;
+  const noise = makeNoise(hash32('outer', H.course.seed, H.n));
+  const ringBase = farBase(H);
+  // only the sea carries on past the hole (it's drawn out to the horizon); creeks and ponds end at the boundary
+  const sea = H.water.find((w) => w.type === 'ocean');
+  H._ground = (x, z) => {
+    if (x >= B.minX && x <= B.maxX && z >= B.minZ && z <= B.maxZ) return H.height(x, z);
+    const f = H.field(x, z);
+    const dx = Math.max(B.minX - x, 0, x - B.maxX), dz = Math.max(B.minZ - z, 0, z - B.maxZ);
+    const dOut = Math.hypot(dx, dz);
+    // the hole's side slope carries on outside it, but only so far: past that the land levels off
+    const edge = H.height(clamp(x, B.minX, B.maxX), clamp(z, B.minZ, B.maxZ));
+    const tilt = f.h - edge;
+    let h = edge + Math.sign(tilt) * tiltCap * (1 - Math.exp(-Math.abs(tilt) / tiltCap));
+    // the land beyond rises into a frame of hills (not into the sea)
+    if (f.surf !== S.water) {
+      const k = Math.min(1, dOut / 60);
+      h += outRise(dOut) * rise * k + noise.fbm(x / 260, z / 260, 3) * 26 * rise * 8 * k * Math.exp(-dOut / 900);
+      // far out it settles to where the ring of distant hills starts, so the edge of the ground hides behind them
+      const fade = clamp((dOut - 750) / 500, 0, 1);
+      h += (ringBase - h) * fade * fade * (3 - 2 * fade);
+    } else if (sea && sea.side * f.d > 0) h = Math.min(h, sea.level - 2);
+    // blend into the edge of the hole so there's no step at the boundary
+    if (dOut < 6) h = edge * (1 - dOut / 6) + h * (dOut / 6);
+    return h;
+  };
+  return H._ground;
+}
 function buildTerrain(H, T, o) {
   const B = H.bounds, G = H.green, gr = Math.max(H.greenR.rx, H.greenR.rz) * 1.25 + 9;
   const step = o.lite ? 2.5 : 1.6;
@@ -46,30 +87,13 @@ function buildTerrain(H, T, o) {
   const zs = axis(B.minZ, B.maxZ, step, G.z - gr, G.z + gr, 0.5, 1300);
   const nx = xs.length, nz = zs.length;
   const pos = new Float32Array(nx * nz * 3);
-  const rise = { parkland: 0.07, heath: 0.06, links: 0.035, desert: 0.11, coastal: 0.05, tropical: 0.05, mountain: 0.32 }[H.theme] || 0.06;
-  const noise = makeNoise(hash32('outer', H.course.seed, H.n));
+  const ground = groundFn(H);
   for (let j = 0; j < nz; j++) {
     const z = zs[j];
     for (let i = 0; i < nx; i++) {
       const x = xs[i];
-      const inside = x >= B.minX && x <= B.maxX && z >= B.minZ && z <= B.maxZ;
-      let h;
-      if (inside) h = H.height(x, z);
-      else {
-        const f = H.field(x, z);
-        h = f.h;
-        const dx = Math.max(B.minX - x, 0, x - B.maxX), dz = Math.max(B.minZ - z, 0, z - B.maxZ);
-        const dOut = Math.hypot(dx, dz);
-        // the land beyond rises into a frame of hills (not into the sea)
-        if (f.surf !== S.water) {
-          const k = Math.min(1, dOut / 60);
-          h += dOut * rise * k + noise.fbm(x / 260, z / 260, 3) * 26 * rise * 8 * k;
-        } else h = Math.min(h, H.waterLevel(x, z) - 2);
-        // blend into the edge of the hole so there's no step at the boundary
-        if (dOut < 6) h = H.height(clamp(x, B.minX, B.maxX), clamp(z, B.minZ, B.maxZ)) * (1 - dOut / 6) + h * (dOut / 6);
-      }
       const k = (j * nx + i) * 3;
-      pos[k] = x; pos[k + 1] = h; pos[k + 2] = z;
+      pos[k] = x; pos[k + 1] = ground(x, z); pos[k + 2] = z;
     }
   }
   const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
@@ -180,13 +204,15 @@ function terrainMaterial(H, T, tex, gtex) {
           vec3 snd = cSand * (0.9 + 0.07 * n3 + 0.05 * n1);
           vec3 rgh = cRough * (0.8 + 0.22 * n1 + 0.12 * n3);
           vec3 dp = cDeep * (0.74 + 0.3 * n1 + 0.16 * n3);
-          if (heather > 0.5) dp = mix(dp, vec3(0.42, 0.3, 0.38), 0.45 * smoothstep(0.35, 0.75, n2));
+          // heather: dark olive-brown scrub with patches of muted purple bloom
+          if (heather > 0.5) dp = mix(dp, vec3(0.15, 0.075, 0.13) * (0.85 + 0.3 * n3), 0.6 * smoothstep(0.4, 0.75, n2));
           vec3 wst = cWaste * (0.82 + 0.16 * n3 + 0.1 * n1);
           float ws = a.r + a.g + a.b + a.a + b.r + b.g + b.b + 1e-4;
           vec3 c = (fair * a.r + grn * a.g + frg * a.b + snd * a.a + rgh * b.r + dp * b.g + wst * b.b) / ws;
           gRough = (0.86 * a.r + 0.7 * a.g + 0.8 * a.b + 0.98 * a.a + 0.95 * b.r + 0.97 * b.g + 0.95 * b.b) / ws;
           c *= 1.0 - 0.3 * b.a;                                         // dark wet bank by the water
           vec3 outer = mix(cDeep, cOut, 0.35 + 0.5 * n4) * (0.78 + 0.22 * n1 + 0.1 * n3);
+          if (heather > 0.5) outer = mix(outer, vec3(0.15, 0.075, 0.13) * (0.85 + 0.3 * n2), 0.5 * smoothstep(0.45, 0.8, n1));
           c = mix(outer, c, inside);
           float steep = smoothstep(0.84, 0.6, vWNorm.y) * (1.0 - a.g) * (1.0 - a.a) * (1.0 - a.r);
           c = mix(c, cRock * (0.75 + 0.35 * n2), steep);
@@ -242,8 +268,9 @@ function buildWater(H, T) {
       let any = false;
       for (let dz = -2; dz <= step + 2 && !any; dz += 2) for (let dx = -2; dx <= step + 2 && !any; dx += 2) if (isW(x + dx, z + dz)) any = true;
       if (!any) continue;
-      const lvl = H.waterLevel(x + step / 2, z + step / 2);
-      const a = vert(x, z, lvl), b = vert(x + step, z, lvl), c = vert(x, z + step, lvl), d = vert(x + step, z + step, lvl);
+      // each corner at the water's own level there (a creek falls along its length)
+      const lv = (px, pz) => vert(px, pz, H.waterLevel(px, pz));
+      const a = lv(x, z), b = lv(x + step, z), c = lv(x, z + step), d = lv(x + step, z + step);
       idx.push(a, c, b, b, c, d);
     }
   }
@@ -380,7 +407,7 @@ function buildTrees(H, T, lite) {
       const f = H.field(p.x, p.z);
       if (f.surf === S.water) continue;
       const type = r.pick(T.trees);
-      extra.push({ type, x: p.x, z: p.z, y: f.h + (p.x < B.minX || p.x > B.maxX || p.z < B.minZ || p.z > B.maxZ ? 0 : 0), h: 0, r: 0, rot: r() * 6.28, tint: r(), far: true });
+      extra.push({ type, x: p.x, z: p.z, y: groundFn(H)(p.x, p.z), h: 0, r: 0, rot: r() * 6.28, tint: r(), far: true });
     }
     for (const t of extra) { if (!byType.has(t.type)) byType.set(t.type, []); byType.get(t.type).push(t); }
   }
@@ -449,7 +476,8 @@ function farLand(H, T) {
   const segA = 160, segR = 7;
   const pos = [], cols = [], idx = [];
   const cx = (H.bounds.minX + H.bounds.maxX) / 2, cz = (H.bounds.minZ + H.bounds.maxZ) / 2;
-  const base = H.height(0, 0) - 10;
+  // the ring starts as high as the land around the hole has climbed by then
+  const base = farBase(H);
   const low = col(T.hillsFar), high = col(kind === 'mountain' ? '#e8edf2' : kind === 'desert' ? '#c98d5e' : T.hillsFar).lerp(col('#ffffff'), kind === 'mountain' ? 0 : 0.15);
   for (let j = 0; j < segR; j++) {
     const rad = 1700 + j * 420;
@@ -553,13 +581,13 @@ function buildGallery(H, T, count, pin) {
     const f = H.field(x, z);
     if (f.surf === S.water || f.surf === S.sand || f.surf === S.green || f.surf === S.fringe || f.surf === S.fairway || f.oob) continue;
     if (!clearSpot(x, z)) continue;
-    spots.push({ x, z, y: f.h, face: Math.atan2(pin.x - x, pin.z - z) });
+    spots.push({ x, z, y: groundFn(H)(x, z), face: Math.atan2(pin.x - x, pin.z - z) });
   }
   for (let i = 0; i < count * 0.3; i++) {
     const side = r.sign(), s = r.range(-12, 6), lat = side * r.range(9, 14);
     const p = H.pointAt(s, lat), f = H.field(p.x, p.z);
     if (f.surf === S.water || f.surf === S.sand || f.surf === S.tee || f.surf === S.fairway || f.oob || !clearSpot(p.x, p.z)) continue;
-    spots.push({ x: p.x, z: p.z, y: f.h, face: Math.atan2(-p.x, -p.z) });
+    spots.push({ x: p.x, z: p.z, y: groundFn(H)(p.x, p.z), face: Math.atan2(-p.x, -p.z) });
   }
   const shirts = ['#e94b3c', '#2d6fd6', '#f4f4f4', '#f2c230', '#3aa864', '#1d2a44', '#e87ab0', '#7a4bd0', '#f08a24', '#9bc4e8', '#c8c8c8', '#2c2c2c'].map(col);
   const skins = ['#f1c9a5', '#d9a77e', '#b07650', '#7c4a2e', '#4a2c1d'].map(col);
@@ -888,9 +916,9 @@ export class GolfView {
     const H = this.H, G = H.green, R = Math.max(H.greenR.rx, H.greenR.rz) + 3;
     const base = [], slope = [];
     const n = {};
-    for (let z = G.z - R; z <= G.z + R; z += 0.75) for (let x = G.x - R; x <= G.x + R; x += 0.75) {
+    for (let z = G.z - R; z <= G.z + R; z += 0.6) for (let x = G.x - R; x <= G.x + R; x += 0.6) {
       const sf = H.surfFast(x, z) & 15;
-      if (sf !== S.green && sf !== S.fringe) continue;
+      if (sf !== S.green) continue;
       H.normal(x, z, n);
       base.push(x, H.height(x, z) + 0.02, z);
       slope.push(n.x, n.z);
@@ -898,24 +926,26 @@ export class GolfView {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(base, 3));
     geo.setAttribute('slope', new THREE.Float32BufferAttribute(slope, 2));
+    // the dots move together in waves down the slope (faster where it's steeper), so the break reads at a glance
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uSize: { value: 7 * Math.min(2, this.renderer.getPixelRatio()) } },
+      uniforms: { uTime: { value: 0 }, uSize: { value: 5 * Math.min(2, this.renderer.getPixelRatio()) } },
       transparent: true, depthWrite: false,
       vertexShader: `attribute vec2 slope; uniform float uTime, uSize; varying float vA; varying float vS;
         void main() {
           float s = length(slope);
-          float ph = fract(uTime * (0.25 + s * 9.0) + position.x * 0.37 + position.z * 0.61);
-          vec3 p = position + vec3(slope.x, 0.0, slope.y) / max(s, 1e-4) * ph * 0.6 * step(0.002, s);
+          vec2 dir = slope / max(s, 1e-4);
+          float ph = fract(uTime * (0.35 + s * 6.0) - dot(position.xz, dir) * 0.55);
+          vec3 p = position + vec3(dir.x, 0.0, dir.y) * ph * 0.5 * step(0.002, s);
           vA = sin(ph * 3.14159);
-          vS = clamp(s / 0.04, 0.0, 1.0);
+          vS = clamp(s / 0.05, 0.0, 1.0);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          gl_PointSize = uSize * clamp(8.0 / -mv.z, 0.35, 1.6);
+          gl_PointSize = uSize * clamp(8.0 / -mv.z, 0.3, 1.4);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `varying float vA; varying float vS;
         void main() { vec2 c = gl_PointCoord - 0.5; if (dot(c, c) > 0.25) discard;
-          vec3 col = mix(vec3(0.55, 0.85, 1.0), vec3(1.0, 0.45, 0.25), vS);
-          gl_FragColor = vec4(col, vA * 0.85); }`,
+          vec3 col = mix(vec3(1.0, 1.0, 1.0), vec3(1.0, 0.72, 0.22), vS);
+          gl_FragColor = vec4(col, vA * (0.45 + 0.3 * vS)); }`,
     });
     this.greenGrid = new THREE.Points(geo, mat);
     this.greenGrid.renderOrder = 6;

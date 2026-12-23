@@ -83,7 +83,7 @@ export class GolfHud {
     this.$('.g-sc').className = 'g-sc ' + (sc < 0 ? 'under' : sc > 0 ? 'over' : '');
     this.$('.g-thru').textContent = done ? `THRU ${done}` : '';
     const st = p.ball ? p.ball.strokes + 1 : 1;
-    this.$('.g-shotno').textContent = p.ball && !p.ball.holed ? `Shot ${st}${Rd && Rd.format === 'match' ? '' : ''}` : '';
+    this.$('.g-shotno').textContent = p.ball && !p.ball.holed ? `Shot ${st}` : '';
   }
   setWind(w, camYaw) {
     const sp = w.speed || 0;

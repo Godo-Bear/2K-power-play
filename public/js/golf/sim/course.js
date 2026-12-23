@@ -45,7 +45,7 @@ export const THEMES = {
   },
   heath: {
     label: 'Heathland', hills: 4.5, elev: 5, fw: [15, 19], rough: [9, 14], trees: ['pine', 'birch', 'pine'], treeDensity: 0.6, heather: true, water: 0.14, bunkers: 1.25, wind: [1.5, 7],
-    colors: { fairway: '#5e9b38', fairway2: '#69a641', green: '#5aa93d', green2: '#64b345', fringe: '#5aa03a', rough: '#5b7d33', deep: '#7a5d6b', sand: '#e3d6b0', waste: '#c6b38c', water: '#336b85', tee: '#63a43e' },
+    colors: { fairway: '#5e9b38', fairway2: '#69a641', green: '#5aa93d', green2: '#64b345', fringe: '#5aa03a', rough: '#5b7d33', deep: '#5e5a3e', sand: '#e3d6b0', waste: '#c6b38c', water: '#336b85', tee: '#63a43e' },
     sky: ['#6c9fd0', '#d8e5ef'], fog: '#cdd9e4', hillsFar: '#6d7f6c', sun: 0.95,
   },
 };
@@ -171,7 +171,9 @@ export function buildHole(course, n) {
       const ax = P.x[i], az = P.z[i], ex = P.x[i + 1] - ax, ez = P.z[i + 1] - az;
       const len2 = ex * ex + ez * ez || 1;
       let t = ((x - ax) * ex + (z - az) * ez) / len2;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      // past the tee or the green the end segments carry straight on, so the side (and the slope that goes with it)
+      // never flips across the line behind the green
+      t = t < 0 && i > 0 ? 0 : t > 1 && i < P.n - 2 ? 1 : t;
       const qx = ax + ex * t, qz = az + ez * t, dq = (x - qx) * (x - qx) + (z - qz) * (z - qz);
       if (dq < bd) { bd = dq; bs = P.s[i] + (P.s[i + 1] - P.s[i]) * t; side = (ex * (z - az) - ez * (x - ax)) > 0 ? 1 : -1; }
     }
@@ -336,9 +338,15 @@ export function buildHole(course, n) {
   // ----- The lie of the land -----
   const hills = T.hills, elevTotal = r.range(-1, 1) * T.elev, sideSlope = r.range(-1, 1) * T.elev * 0.012;
   const dunes = T.dunes || 0;
-  const base = (x, z, s, d) => hills * noise.fbm(x / 115, z / 115, 4) + elevTotal * clamp(s / Lp, -0.1, 1.1) + sideSlope * d
+  // the climb (or fall) from tee to green follows straight-line progress toward the green: smooth everywhere, where the
+  // distance along a dogleg would jump on the inside of the bend
+  const gl2 = G.x * G.x + G.z * G.z || 1;
+  const prog = (x, z) => clamp((x * G.x + z * G.z) / gl2, -0.1, 1.1);
+  const base = (x, z, s, d) => hills * noise.fbm(x / 115, z / 115, 4) + elevTotal * prog(x, z) + sideSlope * d
     + (dunes ? dunes * smooth(H.fwHalf(s) + 2, H.roughEdge(s) + 10, Math.abs(d)) * (0.55 + 0.45 * noise(x / 22, z / 22)) : 0);
-  const smoothBase = (x, z, s, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * clamp(s / Lp, -0.1, 1.1) + sideSlope * d * 0.5;
+  const smoothBase = (x, z, s, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * prog(x, z) + sideSlope * d * 0.5;
+  // the floor of a creek's valley: the land's big shapes without the smaller hills
+  const creekFloor = (x, z, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * prog(x, z) + sideSlope * d;
   const gp = H.project(G.x, G.z);
   const gH = smoothBase(G.x, G.z, gp.s, gp.d) + greenLift;
   const tH = smoothBase(0, 0, 0, 0) + 0.55;
@@ -352,9 +360,18 @@ export function buildHole(course, n) {
   for (const w of water) {
     if (w.type === 'pond') { const q = H.project(w.x, w.z); w.level = smoothBase(w.x, w.z, q.s, q.d) - 0.9; }
     else if (w.type === 'band') { const sm = (w.s0 + w.s1) / 2, dm = (w.d0 + w.d1) / 2, p = H.pointAt(sm, dm); w.level = smoothBase(p.x, p.z, sm, dm) - 0.9; }
-    else if (w.type === 'creek') { const p = H.pointAt(w.s, 0); w.level = smoothBase(p.x, p.z, w.s, 0) - 1.1; }
+    else if (w.type === 'creek') {
+      const p = H.pointAt(w.s, 0); w.level = smoothBase(p.x, p.z, w.s, 0) - 1.1;
+      // a creek runs downhill: its water follows the fall of the land along it, so it never stands above the hillside
+      w.levelAt = (x, z, d) => creekFloor(x, z, d) - 1.1;
+    }
     else if (w.type === 'ocean') w.level = Math.min(gH, tH) - 9;
   }
+  const creeks = water.filter((w) => w.type === 'creek');
+  const nearestCreek = (s, d) => {
+    for (const w of creeks) { const c = w.s + 7 * noise(d / 35 + w.ph, 1.5); if (Math.abs(s - c) - w.w / 2 < 30) return w; }
+    return null;
+  };
   const waterLevelAt = (x, z, s, d) => {
     let best = null, bq = 1e9;
     for (const w of water) {
@@ -366,7 +383,7 @@ export function buildHole(course, n) {
       else q = w.d(s) - w.side * d;
       if (q < bq) { bq = q; best = w; }
     }
-    return best ? best.level : -50;
+    return best ? (best.levelAt ? best.levelAt(x, z, d) : best.level) : -50;
   };
 
   // everything about one spot of ground: its height and what it is
@@ -400,11 +417,23 @@ export function buildHole(course, n) {
     let wq = 99;
     if (water.length) {
       wq = waterSdf(x, z, s, d);
-      if (wq < 6) {
+      if (wq < 40) {
         const lvl = waterLevelAt(x, z, s, d);
-        const bank = lvl + 0.35;
-        if (wq > 0) h = lerp(h, Math.max(Math.min(h, bank + wq * 0.45), lvl + 0.15), smooth(6, 0.3, wq));
-        else h = Math.min(h, lvl - 0.25 - Math.min(1.6, -wq * 0.4));
+        // a creek lies in a valley: the land around it eases down (or up) to the valley floor
+        if (creeks && wq < 30) {
+          const cw = nearestCreek(s, d);
+          if (cw) h = lerp(h, creekFloor(x, z, d) + 0.4, smooth(30, 3, wq) * 0.9);
+        }
+        if (wq > 0) {
+          const top = Math.max(Math.min(h, lvl + 0.35 + wq * 0.45), lvl + 0.15);
+          // land lower than the water climbs to the bank as a gentle embankment, never a wall
+          const run = h < lvl + 0.15 ? clamp((lvl + 0.15 - h) * 3, 6, 40) : 6;
+          h = lerp(h, top, smooth(run, 0.3, wq));
+        } else {
+          // the bed shelves away from the shore rather than dropping straight down
+          const shelf = lvl - 0.25 + wq * 0.6;
+          h = Math.min(Math.max(h, shelf), lvl - 0.25 - Math.min(1.6, -wq * 0.4));
+        }
       }
     }
     // what it is

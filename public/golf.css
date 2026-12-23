@@ -23,7 +23,8 @@
 .g-sc.under, .g-lbr b.under { color: #ff5d5d; }
 .g-sc.over, .g-lbr b.over { color: #8ec5ff; }
 .g-thru { color: #9fb0a5; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
-.g-shotno { font-size: 12px; color: #d6e2d9; font-weight: 700; letter-spacing: .06em; padding-left: 4px; text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+.g-shotno { align-self: flex-start; font-size: 11px; color: #fff; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; margin-left: 2px; border-radius: 10px; background: rgba(8,14,12,0.55); backdrop-filter: blur(6px); box-shadow: 0 2px 8px rgba(0,0,0,0.25); }
+.g-shotno:empty { display: none; }
 
 .g-tr { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .g-wind { display: flex; align-items: center; gap: 10px; background: var(--gpanel); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 7px 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -164,6 +165,8 @@
 #golfMenu .tile.hero:hover { transform: none; }
 #golfMenu .tile.hero .t-title { font-size: clamp(26px, 3.6vw, 52px); margin-top: auto; }
 #golfMenu .soc-cta, #golfPage .soc-cta { background: linear-gradient(90deg, #49e08a, #f5c84c); color: #10200f; }
+#golfMenu .soc-foot { align-self: stretch; flex-wrap: nowrap; }
+#golfMenu .soc-foot button { flex: none; }
 #golfMenu .soc-foot button:hover, #golfMenu .soc-foot button:focus-visible { border-color: var(--gold); }
 #golfMenu .soc-foot .tip { color: #c6cfe2; flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-qc { display: flex; align-items: center; gap: 12px; }
