@@ -45,7 +45,9 @@ export function launchVector(x, y, z, heading, speed, angle, spin, axisTilt) {
   return { x, y, z, vx, vy, vz, wx: rx * ct * spin, wy: -st * spin, wz: rz * ct * spin };
 }
 
-// Play a shot out. H: the hole. L: launch. o: { wind: {x, z}, pin: {x, z}, flagIn, stimp, firm, rng, record, maxT }
+// Play a shot out. H: the hole. L: launch. o: { wind: {x, z}, pin: {x, z}, flagIn, stimp, firm, rng, record, maxT, steer }
+// steer (offline play only): changes made while the ball is in the air, [{ t, dTilt, dK }] in time order. From time t the
+// spin's axis turns about the line of flight by dTilt (+ bends it right, - left) and the spin is scaled by dK
 export function simulate(H, L, o = {}) {
   const wind = o.wind || { x: 0, z: 0 };
   const pin = o.pin || H.pins[0];
@@ -230,9 +232,22 @@ export function simulate(H, L, o = {}) {
   // ===================== the main loop =====================
   let groundH = H.height(x, z);
   let rollTime = 0, still = 0;
+  const steer = o.steer || null;
+  let si = 0;
   while (!result && t < maxT) {
     if (mode === 'fly') {
       const dt = 1 / 240;
+      while (steer && si < steer.length && steer[si].t <= t) {
+        const c = steer[si++];
+        if (c.dTilt) {
+          // turn the spin about the line of flight (Rodrigues): the lift then pushes the ball sideways
+          const sp = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1, ux = vx / sp, uy = vy / sp, uz = vz / sp;
+          const co = Math.cos(c.dTilt), sn = Math.sin(c.dTilt), dot = (ux * wx + uy * wy + uz * wz) * (1 - co);
+          const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+          wx = wx * co + cx * sn + ux * dot; wy = wy * co + cy * sn + uy * dot; wz = wz * co + cz * sn + uz * dot;
+        }
+        if (c.dK && c.dK !== 1) { wx *= c.dK; wy *= c.dK; wz *= c.dK; }
+      }
       const hAbove = y - groundH;
       const wk = windAt(hAbove);
       const wdx = wind.x * wk, wdz = wind.z * wk;

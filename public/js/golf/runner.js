@@ -127,6 +127,7 @@ export class GolfRunner {
     const hit = (i) => i != null && i >= 0 && b[i] && !prev[i];
     const P = this.bind.pad;
     this.pad.prev = b;
+    this.pad.held = b; this.pad.axes = [g.axes[0] || 0, g.axes[1] || 0];
     this.usingPad = this.usingPad || b.some(Boolean) || Math.abs(g.axes[0]) > 0.3;
     if (this.ctl && this.ctl.capturing()) return;
     if (hit(9)) { if (this.ctlOpen) { this.closeControls(); return; } this.act(this.paused ? 'resume' : 'pause'); return; }
@@ -653,6 +654,10 @@ export class GolfRunner {
     const Rd = this.Rd, p = this.cur, { input, perfect } = this.pending;
     const from = { surf: p.ball.surf };
     const msg = this.pending.net;
+    // steering in the air: your own full shots, offline (online, the server plays every shot out, so it stays as hit).
+    // Keep the round as it was before the shot, to play it again with the new flight
+    const canSteer = !msg && !this.net && p.human && !input.putt && !this.remoteTurn;
+    const snap = canSteer ? structuredClone({ ball: p.ball, card: p.card, total: p.total, toPar: p.toPar, stats: p.stats }) : null;
     const res = msg ? Rd.play(p, msg.in, this.rnd, msg.r) : Rd.play(p, input, this.rnd);
     if (msg) this.applyNet(p, msg);
     this.pending = null;
@@ -676,12 +681,20 @@ export class GolfRunner {
       // the follow camera rides right behind the ball, where the tracer would be a wall of colour: it goes without one
       if (this.shot.cam !== 'follow') this.view.makeTracer(tp);
     }
+    const early = res.events.find((e) => e.k === 'tree' || e.k === 'trunk');
+    if (snap && res.L0 && (res.carry || 0) > 15 && (!early || early.t > 0.4)) {
+      this.shot.steer = { L0: res.L0, snap, input, sched: [], tilt: 0, k: 1, dTilt: 0, dK: 1, flushT: 0, seed: (Math.random() * 2 ** 31) >>> 0 };
+    }
     this.phase = 'flight'; this.t = 0;
     this.view.setBallGlow(!input.putt && (res.carry || 0) > 12);
     // the slope grid is an aiming aid: once the ball is rolling it comes off, like on TV
     this.view.showGreenGrid(false);
     this.hud.mode('watch');
-    this.hud.help(this.shot.skippable ? (this.usingPad ? 'Ⓐ skip' : this.touchy ? 'Tap to skip' : 'Space to skip') : '');
+    const skipText = this.shot.skippable ? (this.usingPad ? 'Ⓐ skip' : this.touchy ? 'Tap to skip' : 'Space to skip') : '';
+    const kn = (a) => keyName((this.bind.keys[a] || []).find(Boolean) || '');
+    this.hud.help(this.shot.steer && !this.touchy
+      ? `In the air: <b>${this.usingPad ? 'left stick' : `${kn('draw')} ${kn('fade')}`}</b> curve it · <b>${this.usingPad ? 'stick up/down' : `${kn('lowspin')} ${kn('backspin')}`}</b> less/more spin${skipText ? ` · ${skipText}` : ''}`
+      : skipText);
     if (perfect && !input.putt) this.hud.banner('Perfect strike', '', 'perfect', 1.1);
   }
   // ---------------- online ----------------
@@ -738,6 +751,7 @@ export class GolfRunner {
   }
   updateFlight(dt) {
     const s = this.shot;
+    if (s.steer) this.steerFlight(dt);
     s.t = Math.min(s.endT, s.t + dt * s.speed);
     this.ballAt(s.t, this.ballPos);
     this.view.setBall(this.ballPos.x, this.ballPos.y, this.ballPos.z, true);
@@ -760,9 +774,63 @@ export class GolfRunner {
     }
     if (s.t >= s.endT) this.shotResult();
   }
+  // ---------------- steering the ball in the air ----------------
+  // Q/E (or the stick) turn the spin's axis, bending the flight left or right; Z/X take spin off (lower, more run) or
+  // add it (higher, stops quicker). The shot is played again from the strike with every change at the moment it was made,
+  // so the flight so far stays exactly as it was. Once it lands (or meets a tree) it's out of your hands
+  steerFlight(dt) {
+    const s = this.shot, st = s.steer;
+    if (s.t >= s.landT - 0.05 || s.res.events.some((e) => (e.k === 'tree' || e.k === 'trunk') && e.t <= s.t)) {
+      this.flushSteer(); s.steer = null;
+      if (!this.shot.skippable) this.hud.help(''); else this.hud.help(this.usingPad ? 'Ⓐ skip' : this.touchy ? 'Tap to skip' : 'Space to skip');
+      return;
+    }
+    if (this.paused) return;
+    const K = this.bind.keys, P = this.bind.pad, pb = (this.pad && this.pad.held) || [], ax = (this.pad && this.pad.axes) || [0, 0];
+    const held = (a) => (K[a] || []).some((c) => c && this.keys.has(c)) || (P[a] != null && P[a] >= 0 && !!pb[P[a]]);
+    let curve = (held('fade') ? 1 : 0) - (held('draw') ? 1 : 0), spin = (held('backspin') ? 1 : 0) - (held('lowspin') ? 1 : 0);
+    if (Math.abs(ax[0]) > 0.25) curve = clamp(curve + ax[0], -1, 1);
+    if (Math.abs(ax[1]) > 0.35) spin = clamp(spin - ax[1], -1, 1);
+    const sdt = dt * s.speed;
+    if (curve) { const nt = clamp(st.tilt + curve * 0.7 * sdt, -0.65, 0.65); st.dTilt += nt - st.tilt; st.tilt = nt; }
+    if (spin) { const nk = clamp(st.k * Math.exp(spin * 0.9 * sdt), 0.45, 1.8); st.dK *= nk / st.k; st.k = nk; }
+    st.flushT += sdt;
+    if ((st.dTilt || st.dK !== 1) && (st.flushT >= 0.1 || (!curve && !spin))) this.flushSteer();
+  }
+  flushSteer() {
+    const s = this.shot, st = s && s.steer;
+    if (!st || (!st.dTilt && st.dK === 1)) return;
+    st.sched.push({ t: s.t, dTilt: st.dTilt, dK: st.dK });
+    st.dTilt = 0; st.dK = 1; st.flushT = 0;
+    const Rd = this.Rd, p = this.cur;
+    const r = simulate(Rd.H, st.L0, { wind: Rd.wind, pin: Rd.pin, flagIn: st.snap.ball.surf !== S.green, stimp: Rd.stimp, firm: Rd.firm, rng: rng(st.seed), steer: st.sched });
+    // the round as it was before the shot, then the shot again with its new flight
+    const c = structuredClone(st.snap);
+    for (const k of Object.keys(p.ball)) delete p.ball[k];
+    Object.assign(p.ball, c.ball);
+    for (const k of Object.keys(p.stats)) delete p.stats[k];
+    Object.assign(p.stats, c.stats);
+    p.card.length = 0; p.card.length = c.card.length; c.card.forEach((v, i) => { p.card[i] = v; });
+    p.total = c.total; p.toPar = c.toPar;
+    const res = Rd.play(p, st.input, this.rnd, r);
+    const pts = res.pts;
+    s.res = res; s.pts = pts; s.endT = pts[pts.length - 4]; s.carry = res.carry;
+    s.t = Math.min(s.t, s.endT);
+    const landE = res.events.find((e) => e.k === 'land' || e.k === 'splash' || e.k === 'tree' || e.k === 'trunk' || e.k === 'gone');
+    s.landT = landE ? landE.t : s.endT;
+    s.ev = res.events.findIndex((e) => e.t > s.t); if (s.ev < 0) s.ev = res.events.length;
+    if (s.cam !== 'follow' && (res.carry || 0) > 8) {
+      const tp = [];
+      for (let i = 0; i < pts.length; i += 4) { tp.push(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]); if (pts[i] > s.landT) break; }
+      this.view.makeTracer(tp);
+    }
+    // the target moves to where it will come down now
+    if (landE && landE.k !== 'gone') this.view.showAim(landE.x, landE.z, clamp((res.carry || 0) * 0.018, 0.8, 4.5));
+  }
   skipShot() {
     const s = this.shot;
     if (!s) return;
+    if (s.steer) { this.flushSteer(); s.steer = null; }
     if (this.phase === 'flight') { s.t = s.endT; s.ev = s.res.events.length; this.updateFlight(0); }
     else if (this.phase === 'result') this.t = 99;
   }

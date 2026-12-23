@@ -112,6 +112,8 @@ export class Round {
     }
     const res = forced ? { ...forced, pts: Float32Array.from(forced.pts || []), events: (forced.events || []).map((e) => ({ ...e })), end: { ...forced.end } } : simulate(H, L, { wind: input.putt ? { x: 0, z: 0 } : this.wind, pin: this.pin, flagIn: !onGreen, stimp: this.stimp, firm: this.firm, rng: rnd });
     res.input = input; res.from = from; res.launch = L.meta;
+    // the launch itself, for steering the ball in the air (offline): kept off the copy that goes over the network
+    if (!forced) Object.defineProperty(res, 'L0', { value: L, enumerable: false });
     b.strokes++;
     if (onGreen || input.putt) b.putts++;
     this.teed.add(p.i);
