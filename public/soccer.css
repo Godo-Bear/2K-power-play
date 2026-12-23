@@ -2,7 +2,7 @@
 .soc-screen { background: linear-gradient(180deg, rgba(4,10,8,0.9) 0%, rgba(4,10,8,0.3) 32%, rgba(4,10,8,0.4) 60%, rgba(4,10,8,0.95) 100%); }
 #socMenu { align-items: stretch; justify-content: space-between; gap: 0; padding: 0; }
 .soc-top { display: flex; align-items: center; gap: 14px; padding: max(16px, env(safe-area-inset-top)) clamp(16px, 4vw, 48px) 0; }
-.soc-top .logo.mini span, .soc-top .logo.mini b { font-size: 22px; }
+.soc-top .logo.mini { font-size: 22px; }
 .soc-badge { font: 900 12px var(--display); letter-spacing: .18em; color: #06140c; background: linear-gradient(90deg, #3dff7a, #35f0ff); padding: 4px 10px; border-radius: 6px; }
 .soc-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; grid-template-rows: minmax(120px, 21vh) minmax(110px, 18vh) minmax(70px, 10vh); gap: 12px; padding: 0 clamp(16px, 4vw, 48px); margin-top: auto; }
 .soc-grid .tile { --tg: rgba(61,255,122,0.24); }

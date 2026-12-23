@@ -61,7 +61,7 @@ export function createGolf(ctx) {
     <div id="golfMenu" class="screen soc-screen g-screen">
       <header class="soc-top">
         <button type="button" class="sp-back" data-go="back" aria-label="Back to choosing a sport" title="All sports">‹</button>
-        <div class="logo mini"><span>2K</span><b>POWER PLAY</b></div><span class="soc-badge g-badge">GOLF</span>
+        <div class="logo mini" role="img" aria-label="2K Power Play"><img class="logo-mark" src="icons/logo.svg" alt="" width="240" height="240" draggable="false"><div class="logo-word"><span>2K</span><b>POWER PLAY</b></div></div><span class="soc-badge g-badge">GOLF</span>
         <span class="grow" style="flex:1"></span>
         <span class="soc-prof" id="golfProf"></span>
       </header>

@@ -27,12 +27,13 @@ button { cursor: pointer; }
 @keyframes load { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 #loading p { color: var(--muted); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
 
-.logo { display: flex; flex-direction: column; align-items: center; line-height: 0.9; font-family: var(--display); font-style: italic; text-transform: uppercase; }
-.logo span { font-size: clamp(28px, 6vw, 56px); letter-spacing: 0.04em; background: linear-gradient(90deg, var(--accent), #fff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.logo b { font-size: clamp(40px, 9vw, 96px); letter-spacing: 0.02em; background: linear-gradient(90deg, #fff, var(--hot)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.logo.small { align-items: flex-start; }
-.logo.small span { font-size: clamp(22px, 4vw, 38px); }
-.logo.small b { font-size: clamp(34px, 6.5vw, 66px); }
+.logo { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 0.26em; font-size: clamp(40px, 9vw, 96px); line-height: 0.9; font-family: var(--display); font-style: italic; text-transform: uppercase; }
+/* the emblem: one ball made of a basketball, a soccer ball and a golf ball, with a bolt of power through it */
+.logo-mark { width: 1.62em; height: 1.62em; flex: none; filter: drop-shadow(0 0.08em 0.22em rgba(53,240,255,0.28)); -webkit-user-drag: none; }
+.logo-word { display: flex; flex-direction: column; align-items: flex-start; }
+.logo span { font-size: 0.58em; font-weight: 900; letter-spacing: 0.06em; padding-left: 0.06em; background: linear-gradient(90deg, var(--accent), #fff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.logo b { font-size: 1em; letter-spacing: 0.02em; padding-right: 0.08em; background: linear-gradient(90deg, #fff 10%, #ffd84a 55%, var(--hot)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.logo.small { justify-content: flex-start; font-size: clamp(34px, 6.5vw, 66px); }
 
 #menu { align-items: stretch; justify-content: space-between; gap: 0; padding: 0; background: linear-gradient(180deg, rgba(5,7,12,0.88) 0%, rgba(5,7,12,0.25) 30%, rgba(5,7,12,0.35) 55%, rgba(5,7,12,0.95) 100%); }
 .menu-left { display: flex; flex-direction: column; gap: 28px; padding-left: clamp(0px, 6vw, 80px); max-width: 100%; }
@@ -221,9 +222,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* ---------- Home hub ---------- */
 .hub-top { display: flex; align-items: center; gap: 18px; padding: max(16px, env(safe-area-inset-top)) clamp(16px, 4vw, 48px) 0; }
-.logo.mini { flex-direction: row; align-items: baseline; gap: 10px; }
-.logo.mini span { font-size: clamp(18px, 2.4vw, 26px); }
-.logo.mini b { font-size: clamp(22px, 3.2vw, 38px); }
+.logo.mini { font-size: clamp(22px, 3.2vw, 38px); gap: 0.3em; }
+.logo.mini .logo-mark { width: 1.35em; height: 1.35em; }
+.logo.mini .logo-word { flex-direction: row; align-items: baseline; gap: 0.3em; }
+.logo.mini span { font-size: 0.72em; }
 .hub-live { flex: 1; text-align: center; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hub-live b { color: #ff3b3b; margin-right: 8px; animation: blink 1.4s infinite; }
 .hub-clock { font-family: var(--display); font-size: 16px; color: var(--muted); }
@@ -595,7 +597,7 @@ html, body { height: 100%; height: 100dvh; }
   .screen { gap: 8px; padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .screen p { margin: 0; }
   h2 { font-size: 24px; }
-  .logo span { font-size: 22px; } .logo b { font-size: 34px; }
+  .logo { font-size: 34px; }
   nav button, .row button { padding: 9px 16px; font-size: 13px; }
   .login-card { gap: 8px; padding: 12px; }
   .login-card input { padding: 9px; }
@@ -1610,8 +1612,7 @@ td.young { color: #3dff7a; } td.old { color: #ff8c1a; }
 #sports { gap: clamp(14px, 3vh, 26px); overflow-y: auto; z-index: 20; }
 /* Before a sport is chosen (signing in, the sport picker) nothing basketball shows behind: a solid backdrop of its own */
 #sports, #login { background: radial-gradient(ellipse at 15% -10%, rgba(53,240,255,0.2), transparent 55%), radial-gradient(ellipse at 90% 110%, rgba(255,46,136,0.22), transparent 55%), repeating-linear-gradient(135deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 24px), var(--bg); }
-#sports .logo span { font-size: clamp(22px, 4.5vw, 40px); }
-#sports .logo b { font-size: clamp(32px, 7vw, 68px); }
+#sports .logo { font-size: clamp(32px, 7vw, 68px); }
 .sp-title { color: var(--text); text-align: center; }
 .sp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(10px, 2vw, 20px); width: min(920px, 100%); }
 .sp-card { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: clamp(150px, 26vh, 240px); padding: 18px 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; text-align: center; }
