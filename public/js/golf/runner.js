@@ -153,7 +153,7 @@ export class GolfRunner {
   }
   keyAim(dt) {
     if (this.phase !== 'aim' || this.paused) return;
-    const K = this.bind.keys, held = (a) => (K[a][0] && this.keys.has(K[a][0])) || (K[a][1] && this.keys.has(K[a][1]));
+    const K = this.bind.keys, held = (a) => K[a].some((c) => c && this.keys.has(c));
     const l = held('aimLeft'), r = held('aimRight');
     this.fine = held('fine');
     if (l === r) { this.aimHold = 0; return; }
@@ -420,10 +420,12 @@ export class GolfRunner {
     const hold = this.swingStyle === 'hold';
     if (this.usingPad) return A.putt ? `Stick aim · ${hold ? 'hold Ⓐ putt' : 'Ⓐ putt (3 presses)'} · LB/RB scale · RT view · Back card` : `Stick aim · ${hold ? 'hold Ⓐ swing' : 'Ⓐ swing (3 presses)'} · LB/RB club · Ⓧ shape · Ⓨ spin · RT view`;
     if (this.touchy) return A.putt ? `Drag to aim · ${hold ? 'hold SWING, let go to putt' : 'SWING: start, power, accuracy'}` : `Drag to aim · ‹ › club · ${hold ? 'hold SWING, let go to hit' : 'SWING: start, power, accuracy'}`;
-    const K = this.bind.keys, k = (a) => keyName(K[a][0] || K[a][1]);
+    const K = this.bind.keys, k = (a) => keyName(K[a][0] || K[a][1] || K[a][2]);
     if (this.swingStyle === 'hold') {
-      return A.putt ? `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}</b> putt length · <b>hold ${k('swing')}</b> putt <span class="g-help2">· ${k('view')} view · ${k('grid')} slopes · ${k('card')} card</span>`
-        : `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}</b> club · <b>hold ${k('swing')}</b> swing <span class="g-help2">· ${k('draw')}/${k('fade')} curve · ${k('lowspin')}/${k('backspin')} spin · ${k('view')} view · ${k('card')} card</span>`;
+      // the scroll wheel, when it changes club
+      const sc = K.clubUp[2] === 'WheelUp' && K.clubDown[2] === 'WheelDown' ? ' / scroll' : '';
+      return A.putt ? `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}${sc}</b> putt length · <b>hold ${k('swing')}</b> putt <span class="g-help2">· ${k('view')} view · ${k('grid')} slopes · ${k('card')} card</span>`
+        : `<b>${k('aimLeft')} ${k('aimRight')}</b> aim · <b>${k('clubUp')} ${k('clubDown')}${sc}</b> club · <b>hold ${k('swing')}</b> swing <span class="g-help2">· ${k('draw')}/${k('fade')} curve · ${k('lowspin')}/${k('backspin')} spin · ${k('view')} view · ${k('card')} card</span>`;
     }
     return A.putt ? `${k('aimLeft')}/${k('aimRight')} aim (${k('fine')} fine) · ${k('clubUp')}/${k('clubDown')} putt length · ${k('swing')} ×3 putt · ${k('view')} view · ${k('grid')} grid · ${k('card')} card`
       : `${k('aimLeft')}/${k('aimRight')} aim (${k('fine')} fine) · ${k('clubUp')}/${k('clubDown')} club · ${k('draw')}/${k('fade')} draw/fade · ${k('lowspin')}/${k('backspin')} spin · ${k('swing')} ×3 swing · ${k('view')} view · ${k('card')} card`;
@@ -1078,7 +1080,8 @@ export class GolfRunner {
       this.t += dt;
       switch (this.phase) {
         case 'intro': if (this.t >= this.introDur) { this.hud.hideBanner(); this.nextTurn(); } break;
-        case 'aim': if (this.aimDirty && this.t - (this.lastPredict || 0) > 0.06) { this.lastPredict = this.t; this.predict(); } break;
+        // (the clock restarts every shot, so a time from the last shot counts as long ago: the line always follows the aim)
+        case 'aim': if (this.aimDirty && (this.t - (this.lastPredict ?? -1) > 0.06 || this.t < (this.lastPredict ?? 0))) { this.lastPredict = this.t; this.predict(); } break;
         case 'meter': this.updateMeter(dt); break;
         case 'cpu': if (this.remoteTurn) this.pumpNet(); else if (this.t >= this.cpuWait) this.execShot(this.cpuIn); break;
         case 'swing':

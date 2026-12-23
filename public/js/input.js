@@ -17,11 +17,13 @@ export const ACTIONS = [
 ];
 const BUTTONS = ['shoot', 'pass', 'move', 'switch', 'sprint', 'timeout', 'pause', 'flair'];
 
+// [key, alt key, mouse]: the third is a mouse button or the scroll wheel (scroll up, scroll down, scroll click)
 const DEFAULT_KEYS = {
-  up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  sprint: ['ShiftLeft', 'ShiftRight'], shoot: ['Space', ''], pass: ['KeyJ', ''], move: ['KeyK', ''],
-  switch: ['KeyQ', ''], timeout: ['KeyT', ''], pause: ['Escape', 'KeyP'], flair: ['KeyL', ''],
+  up: ['KeyW', 'ArrowUp', ''], down: ['KeyS', 'ArrowDown', ''], left: ['KeyA', 'ArrowLeft', ''], right: ['KeyD', 'ArrowRight', ''],
+  sprint: ['ShiftLeft', 'ShiftRight', ''], shoot: ['Space', '', ''], pass: ['KeyJ', '', ''], move: ['KeyK', '', ''],
+  switch: ['KeyQ', '', 'Mouse1'], timeout: ['KeyT', '', ''], pause: ['Escape', 'KeyP', ''], flair: ['KeyL', '', ''],
 };
+const isMouse = (c) => typeof c === 'string' && (/^Mouse\d$/.test(c) || c === 'WheelUp' || c === 'WheelDown');
 // Standard mapping: 0=A/✕ 1=B/○ 2=X/□ 3=Y/△ 4=LB 5=RB 6=LT 7=RT 8=Back 9=Start
 const DEFAULT_PAD = { sprint: 7, shoot: 2, pass: 0, move: 1, switch: 4, timeout: 8, pause: 9, flair: 3 };
 
@@ -30,8 +32,15 @@ export const bindings = { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
   if (saved) {
-    for (const a of Object.keys(DEFAULT_KEYS)) if (Array.isArray(saved.keys?.[a])) bindings.keys[a] = [saved.keys[a][0] || '', saved.keys[a][1] || ''];
+    for (const a of Object.keys(DEFAULT_KEYS)) if (Array.isArray(saved.keys?.[a])) bindings.keys[a] = [saved.keys[a][0] || '', saved.keys[a][1] || '', saved.keys[a].length > 2 ? saved.keys[a][2] || '' : null];
     for (const a of Object.keys(DEFAULT_PAD)) if (Number.isInteger(saved.pad?.[a])) bindings.pad[a] = saved.pad[a];
+    // older saves: a mouse button set in a key box moves to the mouse box, and the mouse defaults fill in where unused
+    const used = new Set(Object.values(bindings.keys).flat().filter(Boolean));
+    for (const a of Object.keys(DEFAULT_KEYS)) {
+      const k = bindings.keys[a];
+      for (const s of [0, 1]) if (isMouse(k[s]) && !k[2]) { k[2] = k[s]; k[s] = s === 0 && !used.has(DEFAULT_KEYS[a][0]) ? DEFAULT_KEYS[a][0] : ''; }
+      if (k[2] == null) k[2] = DEFAULT_KEYS[a][2] && !used.has(DEFAULT_KEYS[a][2]) ? DEFAULT_KEYS[a][2] : '';
+    }
   }
 } catch { /* ignore */ }
 function save() { try { localStorage.setItem(STORE, JSON.stringify(bindings)); } catch { /* ignore */ } }
@@ -54,7 +63,7 @@ export function resetBindings() {
 }
 
 const KEY_NAMES = { Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Enter: 'Enter', Tab: 'Tab', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', CapsLock: 'Caps' };
-const MOUSE_NAMES = ['Left Click', 'Middle Click', 'Right Click', 'Mouse 4', 'Mouse 5'];
+const MOUSE_NAMES = ['Left Click', 'Scroll Click', 'Right Click', 'Mouse 4', 'Mouse 5'];
 export function keyName(code) {
   if (!code) return '—';
   if (code.startsWith('Mouse')) return MOUSE_NAMES[Number(code.slice(5))] || code;
@@ -70,7 +79,7 @@ const PAD_NAMES = ['A / ✕', 'B / ○', 'X / □', 'Y / △', 'LB / L1', 'RB / 
 export function padName(i) { return i == null || i < 0 ? '—' : PAD_NAMES[i] || `Button ${i}`; }
 // Short label for UI hints, e.g. "Space" or "Space / X / □" when a controller is in use
 export function label(action) {
-  const k = bindings.keys[action]?.filter(Boolean).map(keyName).join(' / ') || '—';
+  const k = bindings.keys[action]?.slice(0, 2).filter(Boolean).map(keyName).join(' / ') || keyName(bindings.keys[action]?.[2]) || '—';
   if (input.usingGamepad && bindings.pad[action] >= 0) return padName(bindings.pad[action]);
   return k;
 }

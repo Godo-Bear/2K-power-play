@@ -2,7 +2,7 @@
 // "Mouse2" right click, "Mouse3" / "Mouse4" the side buttons, "WheelUp" / "WheelDown" a turn of the wheel.
 // Soccer and golf use these both for playing (on the game view) and on their Controls pages (to pick a new control).
 
-const NAMES = { Mouse0: 'Left click', Mouse1: 'Middle click', Mouse2: 'Right click', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down' };
+const NAMES = { Mouse0: 'Left click', Mouse1: 'Scroll click', Mouse2: 'Right click', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', WheelUp: 'Scroll up', WheelDown: 'Scroll down' };
 export const isMouseCode = (c) => typeof c === 'string' && (/^Mouse\d$/.test(c) || c === 'WheelUp' || c === 'WheelDown');
 export const mouseName = (c) => NAMES[c] || null;
 

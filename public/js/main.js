@@ -1014,6 +1014,7 @@ function renderRemap() {
       <td>${a.label}</td>
       <td><button class="bind" data-a="${a.id}" data-slot="0" data-kind="key">${keyName(bindings.keys[a.id][0])}</button></td>
       <td><button class="bind" data-a="${a.id}" data-slot="1" data-kind="key">${keyName(bindings.keys[a.id][1])}</button></td>
+      <td><button class="bind" data-a="${a.id}" data-slot="2" data-kind="mouse">${keyName(bindings.keys[a.id][2])}</button></td>
       <td>${a.pad ? `<button class="bind" data-a="${a.id}" data-kind="pad">${padName(bindings.pad[a.id])}</button>` : '<span class="na">Left stick / D-pad</span>'}</td>
     </tr>`).join('');
   body.querySelectorAll('.bind').forEach((el) => el.addEventListener('click', () => startCapture(el)));
@@ -1022,7 +1023,7 @@ function startCapture(el) {
   stopCapture();
   capture = { action: el.dataset.a, slot: Number(el.dataset.slot || 0), kind: el.dataset.kind, el };
   el.classList.add('wait');
-  el.textContent = el.dataset.kind === 'pad' ? 'Press a button…' : 'Press a key, click or scroll…';
+  el.textContent = el.dataset.kind === 'pad' ? 'Press a button…' : el.dataset.kind === 'mouse' ? 'Click or scroll…' : 'Press a key…';
   input.capturing = true;
   if (capture.kind === 'pad') {
     const gp = firstGamepad();
@@ -1039,6 +1040,8 @@ window.addEventListener('keydown', (e) => {
   if (!capture) return;
   e.preventDefault(); e.stopPropagation();
   if (e.code === 'Escape') { stopCapture(); renderRemap(); return; }
+  // the mouse box takes only mouse buttons and the wheel: Backspace / Delete clears it, other keys do nothing
+  if (capture.kind === 'mouse') { if (e.code === 'Backspace' || e.code === 'Delete') { setKey(capture.action, 2, ''); stopCapture(); renderRemap(); } return; }
   if (capture.kind === 'key') {
     setKey(capture.action, capture.slot, e.code === 'Backspace' || e.code === 'Delete' ? '' : e.code);
   } else if (e.code === 'Backspace' || e.code === 'Delete') setPad(capture.action, -1);
@@ -1047,21 +1050,21 @@ window.addEventListener('keydown', (e) => {
 // Mouse buttons can be bound too (left / middle / right / side buttons)
 let swallow = null; // event type to cancel right after a mouse capture, so the click doesn't also press a button
 window.addEventListener('mousedown', (e) => {
-  if (!capture || capture.kind !== 'key') return;
+  if (!capture || capture.kind === 'pad') return;
   // Clicking another control (Done, Reset...) cancels instead of binding
   // (another box too: that one starts waiting instead, so changing your mind never binds Left Click)
   const btn = e.target.closest && e.target.closest('button');
   if (btn && btn !== capture.el) { const c = capture; stopCapture(); setTimeout(() => { c.el.textContent = keyName(bindings.keys[c.action][c.slot]); }, 250); return; }
   e.preventDefault(); e.stopPropagation();
-  setKey(capture.action, capture.slot, `Mouse${e.button}`);
+  setKey(capture.action, 2, `Mouse${Math.min(4, e.button)}`);   // a mouse button always goes in the Mouse box
   swallow = { type: e.button === 0 ? 'click' : e.button === 2 ? 'contextmenu' : 'auxclick', x: e.clientX, y: e.clientY };
   stopCapture(); renderRemap(); sfx.select();
 }, true);
 // The scroll wheel can be bound too
 window.addEventListener('wheel', (e) => {
-  if (!capture || capture.kind !== 'key' || !e.deltaY) return;
+  if (!capture || capture.kind === 'pad' || !e.deltaY) return;
   e.preventDefault(); e.stopPropagation();
-  setKey(capture.action, capture.slot, e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
+  setKey(capture.action, 2, e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
   stopCapture(); renderRemap(); sfx.select();
 }, { capture: true, passive: false });
 // The click (if any) fires right after mouseup, so the guard can be dropped just after it

@@ -6,7 +6,7 @@ import { NetMatch } from './netmatch.js';
 import { STEP, P } from './sim/core.js';
 import { SoccerView } from './view.js';
 import { SoccerHUD, esc } from './hud.js';
-import { SoccerControls, ACTIONS, ACTION_NAME, keyName, loadBindings, saveBindings, defaultBindings } from './controls.js';
+import { SoccerControls, ACTIONS, ACTION_NAME, keyName, loadBindings, saveBindings, defaultBindings, setMouse } from './controls.js';
 import { captureMouse } from '../mousebind.js';
 import { sfx } from '../audio.js';
 
@@ -394,18 +394,18 @@ export class SoccerRunner {
     const b = loadBindings();
     this.openOverlay('controls', `
       <h2>Controls</h2>
-      <p class="hint">Click a box, then press the new key, click a mouse button or turn the wheel (or press a controller button). Esc cancels.</p>
-      <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Controller</th></tr>
-        <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td></tr>
-        ${ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-rk="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-rp="${a}">${PAD_NAME[b.pad[a]] || b.pad[a]}</button>${a === 'skill' ? ' / right stick' : ''}</td></tr>`).join('')}
-        <tr><td>Pause</td><td>Esc / P</td><td>Start</td></tr><tr><td>Camera</td><td>C</td><td>Back</td></tr>
+      <p class="hint">Click a box, then press the new key or controller button. In the Mouse column, click any mouse button, scroll up or down, or press the scroll wheel in (Delete clears it). Esc cancels.</p>
+      <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Mouse</th><th>Controller</th></tr>
+        <tr><td>Move</td><td>WASD / arrows</td><td>—</td><td>Left stick</td></tr>
+        ${ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-rk="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-rm="${a}">${esc(b.mouse[a] ? keyName(b.mouse[a]) : '—')}</button></td><td><button type="button" class="soc-btn" data-rp="${a}">${PAD_NAME[b.pad[a]] || b.pad[a]}</button>${a === 'skill' ? ' / right stick' : ''}</td></tr>`).join('')}
+        <tr><td>Pause</td><td>Esc / P</td><td>—</td><td>Start</td></tr><tr><td>Camera</td><td>C</td><td>—</td><td>Back</td></tr>
       </table>
       <p class="hint">Hold pass or shoot for more power. Finesse + shoot curls it, jockey + shoot chips it. On defence: pass contains, lob tackles, shoot slides, through brings the keeper out.</p>
       <div class="soc-row end"><button type="button" class="soc-btn" data-reset>Reset to default</button><button type="button" class="soc-btn primary" data-a="back">Back</button></div>`, (el) => {
       const again = () => { this.stopRebind(); this.openControls(back); };
       el.querySelectorAll('[data-rk]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation(); this.stopRebind();
-        btn.textContent = 'Press a key, click or scroll…';
+        btn.textContent = 'Press a key…';
         const act = btn.dataset.rk;
         const use = (code) => {
           if (code !== 'Escape' && !/^Key[WASD]$|^Arrow/.test(code) && code !== 'KeyP' && code !== 'KeyC') {
@@ -418,8 +418,19 @@ export class SoccerRunner {
         };
         this.rebindKey = (ev) => { ev.preventDefault(); ev.stopPropagation(); use(ev.code); };
         window.addEventListener('keydown', this.rebindKey, true);
-        // a mouse button or a turn of the wheel works too; a click on another button cancels
-        const stopM = this.rebindMouse = captureMouse(btn, use, () => { if (this.rebindMouse === stopM) { this.rebindMouse = null; this.stopRebind(); } btn.textContent = keyName(loadBindings().keys[act]); });
+        // a mouse button or the scroll wheel goes in this action's Mouse box; a click on another button cancels
+        const useMouse = (code) => { setMouse(loadBindings(), act, code); again(); };
+        const stopM = this.rebindMouse = captureMouse(btn, useMouse, () => { if (this.rebindMouse === stopM) { this.rebindMouse = null; this.stopRebind(); } btn.textContent = keyName(loadBindings().keys[act]); });
+      }));
+      el.querySelectorAll('[data-rm]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation(); this.stopRebind();
+        btn.textContent = 'Click or scroll…';
+        const act = btn.dataset.rm;
+        const useMouse = (code) => { setMouse(loadBindings(), act, code); again(); };
+        // keys: Delete / Backspace clears the Mouse box, Esc cancels, anything else is ignored
+        this.rebindKey = (ev) => { ev.preventDefault(); ev.stopPropagation(); if (ev.code === 'Delete' || ev.code === 'Backspace') useMouse(''); else if (ev.code === 'Escape') again(); };
+        window.addEventListener('keydown', this.rebindKey, true);
+        const stopM = this.rebindMouse = captureMouse(btn, useMouse, () => { if (this.rebindMouse === stopM) { this.rebindMouse = null; this.stopRebind(); } const m = loadBindings().mouse[act]; btn.textContent = m ? keyName(m) : '—'; });
       }));
       el.querySelectorAll('[data-rp]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation(); this.stopRebind();

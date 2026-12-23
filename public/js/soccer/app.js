@@ -9,7 +9,7 @@ import { SoccerRunner } from './runner.js';
 import { esc } from './hud.js';
 import * as L from './league.js';
 import * as Modes from './modes.js';
-import { loadBindings, saveBindings, defaultBindings, ACTIONS, ACTION_NAME, keyName } from './controls.js';
+import { loadBindings, saveBindings, defaultBindings, setMouse, ACTIONS, ACTION_NAME, keyName } from './controls.js';
 import { captureMouse } from '../mousebind.js';
 import { sfx, startMusic, stopMusic, initAudio } from '../audio.js';
 import * as Pass from '../pass.js';
@@ -292,18 +292,25 @@ export function createSoccer(ctx) {
   let capture = null;
   function openControls(back) {
     const b = loadBindings();
-    const rows = ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-key="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-pad="${a}">${esc(PAD_NAME[b.pad[a]] ?? b.pad[a])}</button></td></tr>`).join('');
+    const rows = ACTIONS.map((a) => `<tr><td>${esc(ACTION_NAME[a])}</td><td><button type="button" class="soc-btn" data-key="${a}">${esc(keyName(b.keys[a]))}</button></td><td><button type="button" class="soc-btn" data-mouse="${a}">${esc(b.mouse[a] ? keyName(b.mouse[a]) : '—')}</button></td><td><button type="button" class="soc-btn" data-pad="${a}">${esc(PAD_NAME[b.pad[a]] ?? b.pad[a])}</button></td></tr>`).join('');
     page('Controls', `
-      <p class="hint">Click a box, then press the new key, click a mouse button or turn the wheel (or press a controller button). Move with WASD or the arrows (left stick on a controller). Esc / P pauses, C changes the camera.</p>
-      <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Controller</th></tr>${rows}</table>
+      <p class="hint">Click a box, then press the new key or controller button. In the Mouse column, click any mouse button, scroll up or down, or press the scroll wheel in (Delete clears it). Move with WASD or the arrows (left stick on a controller). Esc / P pauses, C changes the camera.</p>
+      <table class="soc-table"><tr><th>Action</th><th>Keyboard</th><th>Mouse</th><th>Controller</th></tr>${rows}</table>
       <p class="hint" style="margin-top:10px">Attack: hold pass or shoot for power · finesse + shoot curls it · jockey + shoot chips it · skill move + a direction beats a man.<br>
       Defence: hold pass to contain · lob is a standing tackle · shoot is a sliding tackle · finesse sends a team-mate to press · through brings the keeper out · switch changes player.</p>
       <div class="soc-row end"><button type="button" class="soc-btn" data-reset>Reset to default</button><button type="button" class="soc-btn primary" data-done>Done</button></div>`, back, (el) => {
       el.querySelectorAll('[data-key]').forEach((btn) => btn.addEventListener('click', () => {
         cancelCapture();
-        btn.textContent = 'Press a key, click or scroll…';
+        btn.textContent = 'Press a key…';
         const c = capture = { kind: 'key', act: btn.dataset.key, done: () => openControls(back) };
-        c.stopMouse = captureMouse(btn, (code) => { if (capture === c) bindKey(c, code); }, () => { if (capture === c) capture = null; btn.textContent = keyName(loadBindings().keys[c.act]); });
+        // a mouse press here goes in the Mouse box for this action
+        c.stopMouse = captureMouse(btn, (code) => { if (capture === c) bindMouse(c, code); }, () => { if (capture === c) capture = null; btn.textContent = keyName(loadBindings().keys[c.act]); });
+      }));
+      el.querySelectorAll('[data-mouse]').forEach((btn) => btn.addEventListener('click', () => {
+        cancelCapture();
+        btn.textContent = 'Click or scroll…';
+        const c = capture = { kind: 'mouse', act: btn.dataset.mouse, done: () => openControls(back) };
+        c.stopMouse = captureMouse(btn, (code) => { if (capture === c) bindMouse(c, code); }, () => { if (capture === c) capture = null; const m = loadBindings().mouse[c.act]; btn.textContent = m ? keyName(m) : '—'; });
       }));
       el.querySelectorAll('[data-pad]').forEach((btn) => btn.addEventListener('click', () => {
         cancelCapture();
@@ -332,9 +339,22 @@ export function createSoccer(ctx) {
     } else if (code !== 'Escape') toast('That key moves, pauses or changes the camera. Pick another.');
     c.done();
   }
+  function bindMouse(c, code) {
+    if (c.stopMouse) c.stopMouse();
+    capture = null;
+    setMouse(loadBindings(), c.act, code); sfx.select();
+    c.done();
+  }
   window.addEventListener('keydown', (e) => {
-    if (!capture || capture.kind !== 'key') return;
+    if (!capture || (capture.kind !== 'key' && capture.kind !== 'mouse')) return;
     e.preventDefault(); e.stopPropagation();
+    if (capture.kind === 'mouse') {
+      // the Mouse box takes only the mouse: Delete / Backspace clears it, Esc cancels
+      const c = capture;
+      if (e.code === 'Delete' || e.code === 'Backspace') bindMouse(c, '');
+      else if (e.code === 'Escape') { cancelCapture(); c.done(); }
+      return;
+    }
     bindKey(capture, e.code);
   }, true);
   function pollCapture() {
