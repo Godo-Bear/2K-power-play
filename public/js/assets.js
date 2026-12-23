@@ -142,7 +142,7 @@ function tintColor(player, kind) {
     case 'shorts': return player.team.shortsColor || player.team.jerseyColor;
     case 'skin': return player.data.skin;
     case 'hair': return player.data.hairStyle === 0 ? player.data.skin : player.data.hair; // style 0 = bald
-    case 'shoe': return player.index % 2 ? '#ffffff' : player.team.data.secondary;
+    case 'shoe': return player.sport === 'soccer' ? (player.data.shoeUpper || '#111111') : player.index % 2 ? '#ffffff' : player.team.data.secondary;
     default: return null;
   }
 }
@@ -315,8 +315,69 @@ function faceMap(orig, variant) {
 }
 const linColor = (hex) => new THREE.Color(hex);
 const KIT_WHITE = '#e4e5e8', KIT_BLACK = '#1b1c20';
+// Soccer kits: a shirt with short sleeves (and a pattern), socks pulled up to the knee, the keeper's long sleeves and gloves.
+// pattern: 0 plain, 1 stripes, 2 hoops, 3 sash, 4 halves, 5 pinstripes (the clubs' kit lists use the same numbers)
+function kitCol(hex) {
+  const c = new THREE.Color(hex), hsl = {};
+  c.getHSL(hsl, THREE.SRGBColorSpace);
+  if (hsl.l > 0.86) c.setHSL(hsl.h, hsl.s, 0.86, THREE.SRGBColorSpace);
+  return c;
+}
+function addSoccerLook(mat, part, player) {
+  const team = player.team || {};
+  const linColor = kitCol;
+  const U = {
+    uSock: { value: linColor(team.sockColor || '#ffffff') }, uStripe: { value: linColor(team.trimColor || '#ffffff') },
+    uTrim: { value: linColor(team.trimColor || '#ffffff') }, uPat: { value: team.pattern || 0 }, uPat2: { value: linColor(team.patternColor || team.trimColor || '#ffffff') },
+    uLong: { value: player.keeper ? 1 : 0 }, uSleeve: { value: linColor(team.jerseyColor || '#888888') }, uGlove: { value: linColor(team.gloveColor || '#f4f4f4') },
+  };
+  const frag = {
+    leg: `
+      float lookCloth = 0.0;
+      if (vBind.y < 45.5) {
+        float side = vBind.x > 0.0 ? 1.0 : -1.0;
+        float rib = 0.93 + 0.07 * sin(atan(vBind.z, vBind.x - side * 8.0) * 30.0);
+        diffuseColor.rgb = uSock * rib;
+        if ((vBind.y > 40.6 && vBind.y < 41.9) || (vBind.y > 43.0 && vBind.y < 44.3)) diffuseColor.rgb = uStripe;
+        lookCloth = 1.0;
+      }`,
+    arm: `
+      float lookCloth = 0.0;
+      float ax = abs(vBind.x);
+      if (uLong < 0.5 && ax > 15.5 && ax < 33.5) discard;                 // under the shirt's sleeve
+      if (uLong > 0.5 && ax < 64.0) { diffuseColor.rgb = ax > 62.0 ? uTrim : uSleeve; lookCloth = 1.0; }
+      if (uLong > 0.5 && ax >= 64.0) { diffuseColor.rgb = uGlove * (0.9 + 0.1 * sin(vBind.x * 2.5 + vBind.z * 2.0)); lookCloth = 1.0; }`,
+    jersey: `
+      float lookCloth = 0.0;
+      float jx = abs(vBind.x);
+      float pat = 0.0;
+      if (uPat > 0.5 && uPat < 1.5) pat = step(0.5, fract((vBind.x + 104.0) / 16.0));
+      else if (uPat > 1.5 && uPat < 2.5) pat = step(0.5, fract(vBind.y / 19.0));
+      else if (uPat > 2.5 && uPat < 3.5) pat = 1.0 - step(6.5, abs(vBind.x * 0.85 + (vBind.y - 124.0) * 0.8));
+      else if (uPat > 3.5 && uPat < 4.5) pat = step(0.0, vBind.x);
+      else if (uPat > 4.5) pat = step(0.84, fract((vBind.x + 102.5) / 5.0));
+      if (jx > 19.0 && (uPat < 3.5 || uPat > 4.5)) pat = 0.0;            // plain sleeves (halves carry on down the arm)
+      diffuseColor.rgb = mix(diffuseColor.rgb, uPat2, pat);
+      if (jx > 35.6) diffuseColor.rgb = uTrim;                            // the cuffs`,
+    shorts: `
+      float lookCloth = 0.0;
+      if (abs(vBind.x) > 18.3 && vBind.y < 100.0) diffuseColor.rgb = uTrim;`,
+  }[part];
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBind = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'varying vec3 vBind;\nuniform vec3 uSock, uStripe, uTrim, uPat2, uSleeve, uGlove;\nuniform float uPat, uLong;\nvoid main() {')
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${frag}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.95, lookCloth);');
+  };
+  mat.customProgramCacheKey = () => `soccer-${part}`;
+  if (part === 'jersey') mat.side = THREE.DoubleSide;
+}
+
 // part: 'leg' | 'arm' | 'jersey' | 'shorts'
 function addLook(mat, part, look, player) {
+  if (player.sport === 'soccer') { addSoccerLook(mat, part, player); return; }
   const team = player.team || {};
   const sock = look.sockStyle === 'white' ? KIT_WHITE : look.sockStyle === 'black' ? KIT_BLACK : (team.jerseyColor || KIT_WHITE);
   const trim = team.trimColor || '#35f0ff';
@@ -374,6 +435,7 @@ function tintModel(model, cfg, fake) {
   const isRef = !!(fake.team && fake.team.data && fake.team.data.id === 'REF');
   const look = fake.look || lookOf(fake.data, fake.team && fake.team.data);
   if (isRef) Object.assign(look, { sockStyle: 'black', socks: 'crew', wrist: 0, sleeve: 0 });   // officials: plain black socks, a shirt with sleeves
+  if (fake.sport === 'soccer') Object.assign(look, { wrist: 0, sleeve: 0 });
   fake.look = look;
   model.traverse((o) => {
     if (!o.isMesh) return;
@@ -421,7 +483,7 @@ function tintModel(model, cfg, fake) {
       if (/Std_Skin_Head/.test(mn) && look.beard !== 1) c.map = faceMap(c.map, look.beard === 0 ? 'clean' : 'beard');
       if (/Std_Skin_Leg/.test(mn)) addLook(c, 'leg', look, fake);
       else if (/Std_Skin_Arm/.test(mn)) addLook(c, 'arm', look, fake);
-      else if (rule && rule[1] === 'jersey' && !isRef) addLook(c, 'jersey', look, fake);
+      else if (rule && rule[1] === 'jersey' && (!isRef || fake.sport === 'soccer')) addLook(c, 'jersey', look, fake);
       else if (rule && rule[1] === 'shorts') addLook(c, 'shorts', look, fake);
       return c;
     });
@@ -472,7 +534,7 @@ const decalCache = new Map();
 function decalTexture(team, player, back) {
   const t = team.data, fg = t.numColor || team.trimColor;
   const sym = (t.logo && t.logo.symbol) || '';
-  const key = [back ? 'b' : 'f', fg, sym, t.id, player.data.number, back ? player.data.last : ''].join('|');
+  const key = [back ? 'b' : 'f', fg, sym, t.id, player.data.number, back ? player.data.last : '', t.sponsor || '', t.soccer ? 's' : ''].join('|');
   if (decalCache.has(key)) return decalCache.get(key);
   const cv = document.createElement('canvas');
   cv.width = 256; cv.height = 256;
@@ -484,10 +546,23 @@ function decalTexture(team, player, back) {
     let px = size;
     g.font = `900 ${px}px "Arial Black", Impact, sans-serif`;
     while (px > 14 && g.measureText(s).width > maxW) { px -= 2; g.font = `900 ${px}px "Arial Black", Impact, sans-serif`; }
-    g.lineWidth = Math.max(3, px * 0.07);
+    g.lineWidth = Math.max(3, px * (t.soccer ? 0.12 : 0.07));
+    g.lineJoin = 'round';
     g.strokeText(s, 128, y); g.fillText(s, 128, y);
   };
-  if (back) {
+  if (t.soccer) {
+    // football shirts: the crest over the heart and the sponsor across the chest; the name and a big number on the back,
+    // outlined in the opposite colour so they read on stripes and hoops
+    const dark = new THREE.Color(fg).getHSL({}).l < 0.5;
+    g.strokeStyle = dark ? 'rgba(255,255,255,0.9)' : 'rgba(10,10,14,0.85)';
+    if (back) {
+      text(String(player.data.last || '').toUpperCase(), 40, 30, 190);
+      text(String(player.data.number), 148, 132, 150);
+    } else {
+      if (sym) { g.font = '50px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'; g.fillStyle = '#fff'; g.fillText(sym, 182, 52); g.fillStyle = fg; }
+      if (t.sponsor) { g.lineWidth = 3; text(t.sponsor, 140, 40, 200); }
+    }
+  } else if (back) {
     text(String(player.data.last || '').toUpperCase(), 52, 40, 200);
     text(String(player.data.number), 150, 130, 150);
   } else {
@@ -1968,3 +2043,6 @@ export function portrait({ skin, hair, hairStyle = 1, beard = null, jersey = '#e
     return null;
   }
 }
+
+// The building blocks of the animation rig, for the soccer animations (soccer/anim.js)
+export const rig = { aim, toWorld, refreshDown, rotateWorld, worldQ, applyOverlay, applyLimb, limbDir, orientShoes, groundFix, floorFix, resetBody, sampleKeys, sampleCurve, findBones, JUMP_LEGS };

@@ -861,7 +861,7 @@ window.addEventListener('keydown', (e) => {
 let padNavPrev = {};
 function padMenuNav() {
   const gp = firstGamepad();
-  if (!gp || !shown() || capture) { padNavPrev = {}; return; }
+  if (!gp || !shown() || capture || (soccer && soccer.capturing())) { padNavPrev = {}; return; }
   const now = {
     next: gp.buttons[15]?.pressed || gp.buttons[13]?.pressed || gp.axes[0] > 0.6 || gp.axes[1] > 0.6,
     prev: gp.buttons[14]?.pressed || gp.buttons[12]?.pressed || gp.axes[0] < -0.6 || gp.axes[1] < -0.6,
@@ -2291,6 +2291,12 @@ function startOnlineGuest(m) {
 // A team number from the other side of the connection: only a real team is accepted (anything else would break the lobby)
 const teamIdx = (v, fallback) => (Number.isInteger(v) && v >= 0 && v < TEAMS.length ? v : fallback);
 function netMessage(o, m, slot = 0) {
+  // a soccer room (its code typed in here by mistake): say so, and leave it
+  if ((m.k === 'lobby' && m.sport === 'soccer') || m.k === 'sstart') {
+    if (!o.playing) { openOnline(); onlineError('That code is for a soccer room. Open Soccer, then Online, to join it.'); }
+    return;
+  }
+  if (m.k === 'hello' && m.sport === 'soccer') return;
   if (m.k === 'lobby' && o.role === 'guest' && !o.playing) {
     o.home = teamIdx(m.home, o.home ?? 0); o.away = teamIdx(m.away, o.away ?? 1); o.q = [1, 2, 3, 5].includes(Number(m.q)) ? Number(m.q) : 2;
     if (m.seats) { o.seats = {}; for (const [s, side, pos, name] of m.seats) o.seats[s] = { side, pos, name }; }
@@ -3421,6 +3427,8 @@ function frame() {
     if (netPlaying() && online.menu) resume();
     else if (mode === 'game') pause(); else if (mode === 'paused') resume();
   }
+  // Soccer has the screen (its menus, its live stadium, its matches): basketball sits still underneath
+  if (soccer && soccer.active) { soccer.frame(dt, rawDt); return; }
   // Signing in or choosing a sport: those screens cover everything, so the basketball demo behind them is not run or drawn
   const top = mode === 'menu' && shown();
   if (top && (top.id === 'sports' || top.id === 'login')) return;
@@ -3503,7 +3511,7 @@ function showLogin(unreachable) {
   setTimeout(() => { try { $('#loginUser').focus(); } catch { /* ignore */ } }, 60);
 }
 function enterGame() {
-  updateAccountUI(); renderHome(); show('sports'); musicMaybe();   // first, choose a sport (only basketball so far)
+  updateAccountUI(); renderHome(); show('sports'); musicMaybe();   // first, choose a sport
   refreshNotice();
   try { newDay(); refreshTrDot(); } catch { /* the trophy room is optional */ }
   refreshFriendsDot();
@@ -3524,6 +3532,39 @@ async function applyInbox() {
 }
 // Sport picker: basketball opens its home hub; the hub's back button returns here
 $('#spBasketball').addEventListener('click', () => { initAudio(); sfx.select(); musicMaybe(); renderHome(); show('menu'); });
+// Soccer is loaded the first time it is picked, and shares the renderer
+let soccer = null, soccerLoading = false;
+$('#spSoccer').addEventListener('click', async () => {
+  initAudio(); sfx.select();
+  if (soccerLoading) return;
+  const label = $('#spSoccer small');
+  if (!soccer) {
+    soccerLoading = true;
+    label.textContent = 'Loading…';
+    try {
+      const mod = await import('./soccer/app.js');
+      soccer = mod.createSoccer({
+        renderer, envTex, show,
+        back: () => { show('sports'); musicMaybe(); },
+        restore: () => { applyQuality(); applyBrightness(); },
+        gfx: () => (TIERS[settings.gfx] ? settings.gfx : 'high'),
+        usingPad: () => input.usingGamepad,
+        music: () => audioReady() && settings.music && !settings.mute,
+        user: () => (auth && auth.user) || null,
+        token: () => (auth && !auth.offline && auth.token) || null,
+      });
+    } catch (e) {
+      console.error('soccer failed to load', e);
+      label.textContent = 'Could not load: try again';
+      soccerLoading = false;
+      return;
+    }
+    soccerLoading = false;
+    label.textContent = 'Play now';
+  }
+  soccer.open();
+  musicMaybe();
+});
 $('#hubSports').addEventListener('click', () => { sfx.menu(); show('sports'); });
 $('#giftOk').addEventListener('click', () => { sfx.select(); $('#giftModal').hidden = true; renderHome(); });
 
@@ -3642,7 +3683,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 // Debug handle for testing in the browser console
 window.pph = {
   manual: false, input, Season, portrait, camera, auth, gfxStats, renderer, getContest: () => contest,
-  get game() { return game; }, get online() { return online; }, get tutorial() { return tutorial; }, get session() { return session; }, get intro() { return intro; }, get scene() { return scene; }, get renderScale() { return renderScale; }, get sceneTarget() { return composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null; },
+  get game() { return game; }, get soccer() { return soccer; }, get online() { return online; }, get tutorial() { return tutorial; }, get session() { return session; }, get intro() { return intro; }, get scene() { return scene; }, get renderScale() { return renderScale; }, get sceneTarget() { return composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null; },
   watch: (code) => watchGame(code),
   startEvent: (id) => startEvent(id),
   endIntro,

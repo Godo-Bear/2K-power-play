@@ -636,7 +636,7 @@ async function authenticate(env, raw) {
 const bearer = (request) => (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
 
 const SAVE_KEY_RE = /^pph-[a-z0-9_-]{1,40}$/i;
-const BACKUP_KEY_RE = /^pph-(career-\d+|season|draft|franchise)$/;
+const BACKUP_KEY_RE = /^pph-(career-\d+|season|draft|franchise|soccer-(career|season|manager|draft))$/;
 const cleanTimes = (o) => {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
   const out = {};
@@ -659,7 +659,7 @@ async function handleSave(request, env, path = '/api/save') {
   let bak = null;
   if (body.bak && typeof body.bak === 'object') {
     bak = {};
-    for (const [k, v] of Object.entries(body.bak).slice(0, 8)) if (BACKUP_KEY_RE.test(k) && typeof v === 'string' && v.length <= 120000) bak[k] = v;
+    for (const [k, v] of Object.entries(body.bak).slice(0, 12)) if (BACKUP_KEY_RE.test(k) && typeof v === 'string' && v.length <= 120000) bak[k] = v;
   }
   const hasTimes = body.times && typeof body.times === 'object';
   await stub.putSave(data, updated, hasTimes ? cleanTimes(body.times) : null, hasTimes ? cleanTimes(body.deleted) : null, bak);
@@ -1115,6 +1115,7 @@ export class Room extends DurableObject {
     else if ((role === 'guest' || role === 'watch') && !hosts.length && !this.match) error = 'not-found';
     else if (role === 'guest' && guests.length >= MAX_GUESTS) error = 'full';
     else if (role === 'watch' && this.ctx.getWebSockets('watch').length >= 8) error = 'full';
+    else if (role === 'watch' && this.match && this.setup && this.setup.sport === 'soccer') error = 'started';
 
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
@@ -1166,13 +1167,14 @@ export class Room extends DurableObject {
       const slot = this.att(ws).slot | 0;
       if (m && m.k === 'i') this.match.input(slot, m);
       else if (m && m.k === 'ready') this.match.ready(slot);
+      else if (m && m.k === 'sub' && this.match.sub) this.match.sub(slot, m);
       return;
     }
     if (role === 'host') {
       let m = null;
       try { m = JSON.parse(message); } catch { return; }
       if (!m || typeof m !== 'object') return;
-      if (m.k === 'start') { await this.startMatch(m); return; }
+      if (m.k === 'start') { if (m.sport === 'soccer') await this.startSoccer(m); else await this.startMatch(m); return; }
       if (m.k !== 'lobby') return;                               // the lobby is all a host sends now
     }
     // A guest's message reaches the host wrapped with the guest's seat (set here, so nobody can speak for another seat)
@@ -1182,7 +1184,46 @@ export class Room extends DurableObject {
 
   setupMsg(k) {
     const s = this.setup;
+    if (s.sport === 'soccer') return { k: 'sstart', sport: 'soccer', home: s.home, away: s.away, half: s.half, knockout: s.knockout, seed: s.seed, seats: s.seats.map((x) => [x.slot, x.side, x.name]) };
     return { k, home: s.home, away: s.away, q: s.q, seats: s.seats.map((x) => [x.slot, x.side, x.pos, x.name]) };
+  }
+
+  // A soccer room's Start: real clubs, a real half length, seats of people who are here (up to two a side)
+  async startSoccer(m) {
+    this.starting = true;
+    try {
+      const { SoccerServerMatch, CLUB_COUNT, HALVES } = await import('./sim/soccer-server.js');
+      const club = (v) => (Number.isInteger(v) && v >= 0 && v < CLUB_COUNT ? v : -1);
+      const home = club(m.home), away = club(m.away);
+      // a setup the room can't play: the room maker is told (the lobby stays open)
+      const refuse = (why) => this.sendAll(this.players().filter((w) => this.ctx.getTags(w)[0] === 'host'), JSON.stringify({ k: 'srvfail', why }));
+      if (home < 0 || away < 0 || home === away) { refuse('Pick two different clubs.'); return; }
+      const half = HALVES.includes(m.half) ? m.half : 4;
+      const here = new Map(this.players().map((ws) => { const a = this.att(ws); return [a.slot | 0, a]; }));
+      const seats = [], used = new Set();
+      for (const row of Array.isArray(m.seats) ? m.seats.slice(0, 4) : []) {
+        const [slot, side] = Array.isArray(row) ? row : [];
+        if (!Number.isInteger(slot) || !here.has(slot) || used.has(slot) || !SEAT_SIDES.has(side)) continue;
+        if (seats.filter((x) => x.side === side).length >= 2) continue;
+        used.add(slot);
+        seats.push({ slot, side, name: String(here.get(slot).user || 'Player').slice(0, 16), user: here.get(slot).user || '' });
+      }
+      if (!seats.some((x) => x.slot === 0) || !seats.some((x) => x.slot !== 0)) { refuse('A friend needs to be in the room (and on a side) to start.'); return; }
+      this.setup = { sport: 'soccer', home, away, half, knockout: m.knockout === true, seed: (Math.random() * 1e9) | 0, seats };
+      this.code = (here.get(0) || {}).code || '';
+      this.ranked = null;                       // soccer online games are friendlies
+      this.match = new SoccerServerMatch(this.setup);
+      this.startedAt = Date.now(); this.last = Date.now(); this.acc = 0; this.overAt = 0; this.fails = 0;
+      this.sendAll(this.players(), JSON.stringify(this.setupMsg('sstart')));
+      for (const w of this.ctx.getWebSockets('watch')) { try { w.close(4003, 'soccer'); } catch { /* gone */ } }
+      this.timer = setInterval(() => this.tick(), TICK_MS);
+    } catch (e) {
+      console.error('soccer game failed to start', e && e.stack || e);
+      this.match = null;
+      this.sendAll(this.players(), JSON.stringify({ k: 'srvfail' }));
+    } finally {
+      this.starting = false;
+    }
   }
 
   // The host pressed Start: check the setup (only real teams, seats of people who are here), then run the game

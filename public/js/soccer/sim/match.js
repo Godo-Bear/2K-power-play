@@ -7,6 +7,7 @@ import { Ball, simulate } from './ball.js';
 import { MPlayer, ACT, CONTACT } from './player.js';
 import * as AI from './ai.js';
 import * as Human from './human.js';
+import { slotOvr } from './clubs.js';
 
 const R = P.BALL_R;
 export const STATES = ['intro', 'setpiece', 'play', 'stopped', 'goal', 'halftime', 'fulltime', 'shootout', 'over'];
@@ -46,6 +47,9 @@ class Team {
   inOwnBox(x, z) { return Math.abs(z) < P.BOX_HALF && -this.dir * x > P.HALF_L - P.BOX_L; }
   inTheirBox(x, z) { return Math.abs(z) < P.BOX_HALF && this.dir * x > P.HALF_L - P.BOX_L; }
 }
+
+// match-clock seconds a set piece takes in a real game (the clock stops after that until it is taken)
+const SETPIECE_SECS = { throwin: 12, goalkick: 20, corner: 28, freekick: 32, penalty: 45 };
 
 export class Match {
   // o: { home, away: { club, lineup, bench, formation, kit, gkKit, cpu, diff, mentality }, halfLen, humans: {slot: side},
@@ -97,8 +101,9 @@ export class Match {
 
   get minute() { return Math.floor(this.clock / 60); }
   progress() { return clamp(this.clock / (90 * 60), 0, 1); }
-  halfEnd() { return [0, 45, 90, 105, 120][this.half] * 60; }
+  halfEnd() { return [0, 45, 90, 105, 120, 120][Math.min(this.half, 5)] * 60; }
   clockText() {
+    if (this.half >= 5) return 'PENS';          // the shoot-out
     const end = this.halfEnd(), c = Math.min(this.clock, end + 59 * 60);
     if (this.clock < end) { const m = Math.floor(c / 60), s = Math.floor(c % 60); return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`; }
     const over = c - end;
@@ -151,6 +156,7 @@ export class Match {
     for (const p of this.players) { p.move(dt); p.tire(dt, this.progress()); }
     this.collide(dt);
     this.dribble(dt);
+    this.carryHeld();
     this.ball.step(dt);
     this.ballEvents();
     if (this.state !== 'play') return;
@@ -201,6 +207,18 @@ export class Match {
       case ACT.celebrate: case ACT.dejected: case ACT.hold: case ACT.walkoff: case ACT.shield: break;
       default: if (a.t > 1) p.act = null;
     }
+  }
+
+  // A ball in the keeper's hands goes where he goes: against his chest, low in front of him while he is down after a dive
+  carryHeld() {
+    const b = this.ball, g = b.held;
+    if (!g || b.owner || g.isGK !== true) return;
+    const diving = g.act && g.act.k === ACT.dive;
+    const fwd = diving ? 0.3 : 0.32;
+    b.pos.x = g.pos.x + Math.sin(g.facing) * fwd;
+    b.pos.z = g.pos.z + Math.cos(g.facing) * fwd;
+    b.pos.y = diving ? Math.max(0.2, g.y + 0.45) : g.y + 1.08;
+    b.vel.x = b.vel.y = b.vel.z = 0;
   }
 
   // ---------- Dribbling: the ball at the carrier's feet ----------
@@ -297,12 +315,36 @@ export class Match {
         }
       }
     }
-    // keep everyone on the pitch (with room to run round the outside of it)
+    // keep everyone on the pitch (with room to run round the outside of it), and out of the posts and the netting
     for (const p of ps) {
       if (p.off) continue;
       p.pos.x = clamp(p.pos.x, -P.HALF_L - 3, P.HALF_L + 3);
       p.pos.z = clamp(p.pos.z, -P.HALF_W - 3, P.HALF_W + 3);
+      if (Math.abs(p.pos.x) > P.HALF_L - 0.6) this.goalFrame(p);
     }
+  }
+  // The goal frame is solid: the two posts, the side netting and the back of the net (a player can be in the goal,
+  // having gone in through the mouth, but never walks through the frame)
+  goalFrame(p) {
+    const s = Math.sign(p.pos.x), r = 0.3, H = P.GOAL_HALF, D = P.GOAL_D;
+    let u = s * p.pos.x - P.HALF_L, v = p.pos.z;           // u: metres behind the goal line
+    // posts
+    for (const pz of [-H, H]) {
+      const dx = u, dz = v - pz, d = Math.hypot(dx, dz), min = r + P.POST_R;
+      if (d < min && d > 1e-6) { u = dx / d * min; v = pz + dz / d * min; }
+      else if (d <= 1e-6) u = -min;
+    }
+    // side netting: the lines |v| = H from the goal line to the back of the net
+    if (u > 0 && u < D + r) {
+      const av = Math.abs(v), sv = Math.sign(v) || 1;
+      if (Math.abs(av - H) < r) v = sv * (av < H ? H - r : H + r);
+    }
+    // back netting: the line u = D across the goal
+    if (Math.abs(v) < H && Math.abs(u - D) < r) {
+      if (u < D) u = D - r;
+      else { u = D + r; v += (Math.sign(v) || 1) * 0.04; }   // behind the net: work round it rather than stand stuck
+    }
+    p.pos.x = s * (P.HALF_L + u); p.pos.z = v;
   }
 
   // ---------- Touches on a free ball ----------
@@ -458,8 +500,10 @@ export class Match {
     const pressure = this.pressureOn(p);
     const off = d.off || 0;
     const pas = p.d.att.pas / 99, sho = p.d.att.sho / 99;
+    const fromHands = b.held === p;
     b.owner = null; b.held = null;
     if (kind === 'gkthrow') b.pos.y = 1.1;
+    if (kind === 'gkkick' && fromHands) b.pos.y = 0.75;   // a punt: dropped from his hands onto his foot
     if (kind === 'throwin') { b.pos.y = 2.0; this.entering = { until: this.time + 0.9 }; }   // in play once it comes over the line
     let v, spin = null, pass = true;
     const tgt = d.target || null;
@@ -710,7 +754,8 @@ export class Match {
       if (!car || car.team === p.team) { if (!car) this.gainBall(p); return; }
       const behind = Math.cos(wrapA(car.facing - p.facing)) > 0.45;
       const skill = car.act && car.act.k === ACT.skill && car.act.evade;
-      let ch = 0.56 + (p.d.att.def - car.d.att.dri) / 99 * 0.75 + (p.jockey ? 0.08 : 0) - (skill ? 0.5 : 0) - (behind ? 0.12 : 0) - (car.shield ? 0.15 : 0);
+      const still = car.speed < 1.6 && !car.shield;          // standing on the ball invites the tackle
+      let ch = 0.56 + (p.d.att.def - car.d.att.dri) / 99 * 0.75 + (p.jockey ? 0.08 : 0) - (skill ? 0.5 : 0) - (behind ? 0.12 : 0) - (car.shield ? 0.15 : 0) + (still ? 0.2 : 0);
       if (p.team.cpu) ch *= 0.85 + p.team.diff.tackle * 0.2;
       if (this.r() < ch) {
         p.st.tackleOk++;
@@ -1074,8 +1119,9 @@ export class Match {
     const b = this.ball;
     // send-offs leave the pitch now; waiting substitutions come on
     for (const p of this.players) if (p.leaving) { p.leaving = false; p.off = true; p.act = null; p.pos.x = 0; p.pos.z = P.HALF_W + 6; }
+    if (!first) this.cpuSubs();
     const subs = this.subQueue; this.subQueue = [];
-    for (const q of subs) this.doSub(q.side, q.slot, Math.min(q.benchIdx, this.teams[q.side].bench.length - 1));
+    for (const q of subs) this.doSub(q.side, q.slot, q.id);
     this.pending = null;
     this.restart = { ...r, t: 0, taker: null, aim: null };
     this.restartKind = r.kind;
@@ -1102,7 +1148,13 @@ export class Match {
   setpieceStep(dt) {
     const r = this.restart;
     r.t += dt;
-    if (r.kind !== 'kickoff' || this.stateT > 0.5) this.runClock(dt * (r.kind === 'kickoff' ? 0 : 1));
+    // the clock runs while a set piece is taken, but only for as long as one takes in a real match: dawdling over
+    // it (or a player who has stepped away) does not burn minutes off the accelerated match clock
+    if (r.kind !== 'kickoff' && !this.practice) {
+      const budget = SETPIECE_SECS[r.kind] ?? 20;
+      r.used = r.used || 0;
+      if (r.used < budget) { const before = this.clock; this.runClock(dt); r.used += this.clock - before; }
+    }
     AI.setpiece(this, dt);
     Human.update(this, dt);
     for (const p of this.players) { this.tickAct(p, dt); p.move(dt); }
@@ -1122,7 +1174,7 @@ export class Match {
       t.ai.noTouch = this.time + 0.4;
     }
     if (!t || t.act) return;
-    if (r.t > 25) AI.takeRestart(this, true);
+    if (r.t > 18) AI.takeRestart(this, true);
   }
   // Called by AI or Human to take the restart kick
   takeKick(kind, data) {
@@ -1290,37 +1342,75 @@ export class Match {
   substitute(side, slot, benchIdx) {
     const t = this.teams[side];
     if (t.subsLeft <= 0 || this.state === 'shootout' || this.state === 'over') return false;
+    const rec = t.bench[benchIdx];
+    if (!rec || !t.on[slot] || t.on[slot].off) return false;
     if (this.state === 'play' || this.state === 'goal') {
       // made at the next stoppage
-      if (!this.subQueue.some((q) => q.side === side && (q.slot === slot || q.benchIdx === benchIdx))) this.subQueue.push({ side, slot, benchIdx });
-      this.ev('subQueued', { side, slot });
+      const mine = this.subQueue.filter((q) => q.side === side);
+      if (mine.some((q) => q.slot === slot || q.id === rec.id) || mine.length >= t.subsLeft) return false;
+      this.subQueue.push({ side, slot, id: rec.id });
+      this.ev('subQueued', { side, slot, id: rec.id });
       return true;
     }
-    return this.doSub(side, slot, benchIdx);
+    return this.doSub(side, slot, rec.id);
   }
-  doSub(side, slot, benchIdx) {
+  // The computer's changes, made at stoppages: none before the hour, then the tired legs come off (two at a time at
+  // most), all five used by about 85 minutes; a team chasing the game brings on attackers
+  cpuSubs() {
+    if (this.practice || this.state === 'shootout') return;
+    const min = this.clock / 60;
+    for (const t of this.teams) {
+      if (!t.cpu || t.subsLeft <= 0 || !t.bench.length) continue;
+      const made = 5 - t.subsLeft + this.subQueue.filter((q) => q.side === t.side).length;
+      const plan = min < 58 ? 0 : min < 67 ? 2 : min < 76 ? 3 : min < 84 ? 4 : 5;
+      let n = Math.min(2, plan - made);
+      const behind = this.score[t.side] < this.score[1 - t.side];
+      while (n-- > 0) {
+        const queued = new Set(this.subQueue.filter((q) => q.side === t.side).flatMap((q) => [q.slot, q.id]));
+        let out = null, worst = Infinity;
+        for (const p of t.on) {
+          if (p.off || p.leaving || p.isGK || p.human >= 0 || p.cameOn || queued.has(p.slot)) continue;
+          const v = p.stamina - (p.yellow ? 0.12 : 0) + (behind && ['ST', 'LW', 'RW', 'CAM'].includes(p.role) ? 0.05 : 0) + this.r() * 0.04;
+          if (v < worst) { worst = v; out = p; }
+        }
+        if (!out || (worst > 0.82 && min < 75)) break;
+        let bi = -1, best = -Infinity;
+        t.bench.forEach((rec, i) => {
+          if (rec.pos === 'GK' || queued.has(rec.id)) return;
+          const attack = ['ST', 'LW', 'RW', 'CAM'].includes(rec.pos);
+          const v = slotOvr(rec, out.role) + (behind && min >= 70 && attack ? 4 : 0);
+          if (v > best) { best = v; bi = i; }
+        });
+        if (bi < 0) break;
+        // a chasing side swaps a defender for a forward late on: the new man takes the old one's place in the shape
+        this.subQueue.push({ side: t.side, slot: out.slot, id: t.bench[bi].id });
+      }
+    }
+  }
+  doSub(side, slot, id) {
     const t = this.teams[side];
     if (t.subsLeft <= 0) return false;
     const out = t.on[slot];
     if (!out || out.off) return false;
-    const rec = t.bench[benchIdx];
+    const bi = t.bench.findIndex((r) => r.id === id);
+    const rec = t.bench[bi];
     if (!rec) return false;
     const np = new MPlayer(rec, t, slot, out.role);
     np.idx = out.idx;
     np.pos.x = clamp(out.pos.x, -P.HALF_L, P.HALF_L); np.pos.z = out.pos.z; np.facing = out.facing;
     np.human = out.human;
+    np.cameOn = true;
     for (const h of Object.values(this.hum)) if (h.player === out) h.player = np;
     if (this.ball.owner === out) this.ball.owner = np;
     if (this.ball.held === out) this.ball.held = np;
     if (this.lastTouch === out) this.lastTouch = np;
     t.on[slot] = np;
     this.players[np.idx] = np;
-    t.bench.splice(benchIdx, 1);
-    t.bench.push(out.d);
+    t.bench.splice(bi, 1);              // and the player who came off cannot come back on
     t.subsLeft--;
     t.subsDone.push({ out: out.d, in: rec, min: this.minute, st: out.st });
     this.stoppage += 20;
-    this.ev('sub', { side, out: out.d.last, in: rec.last, idx: np.idx });
+    this.ev('sub', { side, out: out.d.last, in: rec.last, idx: np.idx, rec: { id: rec.id, first: rec.first, last: rec.last, num: rec.num, height: rec.height, skin: rec.skin, hair: rec.hair, hairStyle: rec.hairStyle, beard: rec.beard, pos: rec.pos } });
     return true;
   }
 

@@ -15,6 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="2K Power Play">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="soccer.css">
   <div id="giftModal" class="modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="giftTitle">
       <h3 id="giftTitle">You have something from the admin</h3>
@@ -76,7 +77,7 @@
   </div>
   <div id="admin" class="screen"></div>
 
-  <!-- Sport picker: the first screen after signing in (basketball opens the basketball home hub) -->
+  <!-- Sport picker: the first screen after signing in (each sport opens its own home hub) -->
   <div id="sports" class="screen">
     <div class="logo"><span>2K</span><b>POWER PLAY</b></div>
     <h2 class="sp-title">Choose your sport</h2>
@@ -84,7 +85,9 @@
       <button type="button" class="sp-card sp-bball" id="spBasketball" role="listitem">
         <span class="sp-ico" aria-hidden="true">🏀</span><b>Basketball</b><small>Play now</small>
       </button>
-      <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">⚽</span><b>Soccer</b><small>Coming soon</small></div>
+      <button type="button" class="sp-card sp-soccer" id="spSoccer" role="listitem">
+        <span class="sp-ico" aria-hidden="true">⚽</span><b>Soccer</b><small>Play now</small>
+      </button>
       <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">⛳</span><b>Golf</b><small>Coming soon</small></div>
       <div class="sp-card sp-soon" role="listitem" aria-disabled="true"><span class="sp-ico" aria-hidden="true">🏉</span><b>Rugby</b><small>Coming soon</small></div>
     </div>

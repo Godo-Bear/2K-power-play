@@ -41,6 +41,7 @@ export function setMuted(m) {
 export function isMuted() { return muted; }
 
 let uiCall = false;
+let roarUntil = 0;
 function noiseBurst(dur, freq, type = 'bandpass', gain = 0.5, q = 1) {
   if (!ctx || (quiet && !uiCall)) return;
   const n = Math.floor(ctx.sampleRate * dur);
@@ -108,6 +109,39 @@ export const sfx = {
     tone(165, 0.28, 'sawtooth', 0.05); noiseBurst(0.28, 700, 'bandpass', 0.07, 0.8);          // DE-
     setTimeout(() => { tone(130, 0.45, 'sawtooth', 0.05); noiseBurst(0.45, 600, 'bandpass', 0.07, 0.8); }, 340);   // -FENSE
     setTimeout(() => sfx.clap(2), 950);
+  },
+  // ---------- Football ----------
+  kick(p = 0.5) { tone(92, 0.09, 'sine', 0.3 + p * 0.4, 52); noiseBurst(0.045, 1700, 'bandpass', 0.14 + p * 0.26, 1.1); },
+  touch() { tone(130, 0.05, 'sine', 0.16, 80); noiseBurst(0.03, 1200, 'bandpass', 0.06); },
+  thud() { tone(118, 0.08, 'sine', 0.28, 66); noiseBurst(0.05, 800, 'lowpass', 0.14); },
+  clang() { tone(860, 0.7, 'triangle', 0.15); tone(1290, 0.5, 'triangle', 0.08); tone(1735, 0.35, 'sine', 0.05); noiseBurst(0.05, 3200, 'bandpass', 0.16); },
+  netHit() { noiseBurst(0.3, 2200, 'bandpass', 0.2, 0.6); noiseBurst(0.12, 600, 'lowpass', 0.1); },
+  glove() { tone(170, 0.07, 'sine', 0.3, 90); noiseBurst(0.06, 1400, 'bandpass', 0.18); },
+  whistleShort() { tone(2950, 0.18, 'sine', 0.12); tone(3110, 0.18, 'sine', 0.08); },
+  whistleEnd(n = 3) { for (let i = 0; i < n; i++) { const d = i * 0.55, len = i === n - 1 ? 0.9 : 0.35; tone(2900, len, 'sine', 0.12, null, d); tone(3060, len, 'sine', 0.08, null, d); } },
+  // a goal: a roar that holds and slowly settles
+  roar(intensity = 1) {
+    if (!crowdGain || quiet) return;
+    const t = ctx.currentTime;
+    roarUntil = t + 6;
+    crowdGain.gain.cancelScheduledValues(t);
+    crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
+    crowdGain.gain.linearRampToValueAtTime(0.14 + 0.55 * intensity, t + 0.35);
+    crowdGain.gain.setValueAtTime(0.14 + 0.5 * intensity, t + 3.2);
+    crowdGain.gain.linearRampToValueAtTime(0.16, t + 6);
+    tone(220, 2.2, 'sawtooth', 0.03 * intensity, 330); tone(277, 2.2, 'sawtooth', 0.025 * intensity, 415);
+  },
+  // the crowd's murmur follows the game: louder as play nears a goal
+  crowdLevel(v) {
+    if (!crowdGain || quiet || ctx.currentTime < roarUntil) return;
+    crowdGain.gain.setTargetAtTime(0.09 + 0.2 * Math.max(0, Math.min(1, v)), ctx.currentTime, 0.6);
+  },
+  // a terrace song: a rising chant and claps
+  song() {
+    if (!ctx || quiet) return;
+    const notes = [196, 220, 247, 220, 196, 165];
+    notes.forEach((f, i) => { tone(f, 0.42, 'sawtooth', 0.028, null, i * 0.45); noiseBurst(0.4, 650, 'bandpass', 0.03, 0.9); });
+    setTimeout(() => sfx.clap(3), 2800);
   },
   groan() {
     if (!crowdGain || quiet) return;

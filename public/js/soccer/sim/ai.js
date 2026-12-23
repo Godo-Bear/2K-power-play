@@ -251,7 +251,13 @@ function press(m, p, dt, cover) {
   const gx = t.ownX;
   const gdx = gx - car.pos.x, gdz = -car.pos.z * 0.6, gd = hyp(gdx, gdz) || 1;
   const stand = cover ? 5.5 : 1.25;
-  const tx = car.pos.x + gdx / gd * stand + car.vel.x * 0.25, tz = car.pos.z + gdz / gd * stand + car.vel.z * 0.25;
+  let tx = car.pos.x + gdx / gd * stand + car.vel.x * 0.25, tz = car.pos.z + gdz / gd * stand + car.vel.z * 0.25;
+  // a carrier standing still: step round to the side the ball is on and go for it
+  const still = car.speed < 1.6 && !car.shield;
+  if (still && !cover) {
+    const bx = m.ball.pos.x - car.pos.x, bz = m.ball.pos.z - car.pos.z, bl = hyp(bx, bz);
+    if (bl > 0.15) { tx = car.pos.x + bx / bl * 1.05; tz = car.pos.z + bz / bl * 1.05; }
+  }
   const intensity = t.cpu ? t.diff.press : t.humanControlled ? 0.7 : 0.85;
   const d = dist(p.pos, car.pos);
   go(p, tx, tz, p.top * (0.75 + 0.25 * intensity), d > 5 && intensity > 0.6);
@@ -275,7 +281,7 @@ function press(m, p, dt, cover) {
   const ballD = hyp(m.ball.pos.x - p.pos.x, m.ball.pos.z - p.pos.z);
   const want = t.cpu ? t.diff.tackle : 0.55;
   const inBox = t.inOwnBox(car.pos.x, car.pos.z);
-  if (ballD < 1.25 && (exposed ? Math.random() < 0.6 * want : Math.random() < (inBox ? 0.05 : 0.11) * want)) {
+  if (ballD < 1.25 && (exposed ? Math.random() < 0.6 * want : Math.random() < (still ? (inBox ? 0.15 : 0.3) : inBox ? 0.05 : 0.11) * want)) {
     m.tackle(p, true, Math.atan2(m.ball.pos.x - p.pos.x, m.ball.pos.z - p.pos.z));
   } else if (ballD < 2.6 && ballD > 1.3 && car.speed > 4.5 && Math.random() < (inBox ? 0.012 : 0.035) * want * (beaten(p, car, t) ? 2 : 1)) {
     // a sliding tackle at the ball as he knocks it past
