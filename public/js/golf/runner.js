@@ -286,6 +286,7 @@ export class GolfRunner {
   nextTurn() {
     this.view.clearTracer();
     this.view.setBallGlow(false);
+    this.view.setBallRing(false);
     const p = this.Rd.next();
     if (!p) { this.holeEnd(); return; }
     this.setupShot(p);
@@ -315,11 +316,12 @@ export class GolfRunner {
       }
     }
     this.aim = A;
+    this.camHead = null;                     // the aiming camera starts square behind the aim
     this.meter = null;                       // a fresh meter: the last swing's marks don't carry over to the next shot
     this.viewMode = 0;
     this.gridOn = A.putt;
     this.view.showGreenGrid(A.putt);
-    this.view.showAim(null); this.view.showArc(null); this.view.showPuttLine(null);
+    this.view.showAim(null); this.view.showArc(null); this.view.showPuttLine(null); this.view.setBallRing(false);
     // the flag comes out for putts on the green
     this.view.flagVisible(!onGreen);
     this.remoteTurn = false;
@@ -405,7 +407,7 @@ export class GolfRunner {
       steps: [[aim, 'Aim along the line. The arrows on the green show the slope.'], [club, 'Change how far the putt can go.'], [`Hold ${sw}`, 'Let go at the gold line: that is the right strength for the hole.']],
     } : {
       title: 'How to hit it',
-      steps: [[aim, 'Aim. The white ring is where the ball should land.'], [club, 'Change club (the caddie already picked a good one).'], [`Hold ${sw}`, 'Let go at the gold line for a perfect strike. Past 100% it can go wild.']],
+      steps: [[aim, 'Aim. The target on the ground is where the ball will land.'], [club, 'Change club (the caddie already picked a good one).'], [`Hold ${sw}`, 'Let go at the gold line for a perfect strike. Past 100% it can go wild.']],
     };
   }
   // the hold swing's prompt over the meter, in the words of the device being used
@@ -483,7 +485,7 @@ export class GolfRunner {
         const r = simulate(H, L, { pin: { x: 1e5, z: 1e5 }, stimp: Rd.stimp, rng: fixed, record: true, maxT: 20 });
         // the first part of the roll, as a line along the ground
         const n = Math.max(8, Math.floor(r.pts.length * 0.55 / 4) * 4);
-        this.view.showArc(r.pts.slice(0, n));
+        this.view.showArc(r.pts.slice(0, n), true);
       } else this.view.showPuttLine({ x: b.x, z: b.z }, A.heading, 1.6);
       this.view.showAim(null);
       return;
@@ -572,7 +574,8 @@ export class GolfRunner {
     let input;
     if (A.putt) input = { putt: true, dist: Math.max(0.05, power * A.scale), heading: A.heading, err };
     else input = { club: A.club, power, err, heading: A.heading, shape: A.shape, spin: A.spin };
-    this.view.showAim(null); this.view.showArc(null); this.view.showPuttLine(null);
+    this.view.showArc(null); this.view.showPuttLine(null);
+    if (A.putt) this.view.showAim(null);
     this.execShot(input, perfect);
   }
   meterPress() {
@@ -616,7 +619,8 @@ export class GolfRunner {
     let input;
     if (A.putt) input = { putt: true, dist: Math.max(0.05, m.power * A.scale), heading: A.heading, err: err * 0.8 };
     else input = { club: A.club, power: m.power, err, heading: A.heading, shape: A.shape, spin: A.spin };
-    this.view.showAim(null); this.view.showArc(null); this.view.showPuttLine(null);
+    this.view.showArc(null); this.view.showPuttLine(null);
+    if (A.putt) this.view.showAim(null);
     this.execShot(input, perfect);
   }
   meterView() {
@@ -738,6 +742,7 @@ export class GolfRunner {
     this.ballAt(s.t, this.ballPos);
     this.view.setBall(this.ballPos.x, this.ballPos.y, this.ballPos.z, true);
     this.view.revealTracer(s.landT > 0 ? s.t / s.landT : 1);
+    if (s.t > s.landT + 0.6 && this.view.aimRing.visible) this.view.showAim(null);
     // sounds as things happen
     const E = s.res.events;
     while (s.ev < E.length && E[s.ev].t <= s.t) {
@@ -764,6 +769,7 @@ export class GolfRunner {
   shotResult() {
     const Rd = this.Rd, p = this.cur, res = this.shot.res, b = p.ball, H = Rd.H;
     this.phase = 'result'; this.t = 0;
+    if (!this.cur.ball.holed) this.view.setBallRing(true);
     this.resultHold = 1.9;
     const par = H.par;
     const G = this.curG;
@@ -856,7 +862,8 @@ export class GolfRunner {
       if (this.t < 0.05) this.camSnap = true;
     } else if (ph === 'aim' || ph === 'meter' || ph === 'cpu' || (ph === 'swing' && this.aim)) {
       const b = this.ballStart, A = this.aim;
-      const dir = V(Math.sin(A.heading), 0, -Math.cos(A.heading)), right = V(-dir.z, 0, dir.x);
+      const hd = this.aimCamHeading(A.heading, A.putt);
+      const dir = V(Math.sin(hd), 0, -Math.cos(hd)), right = V(-dir.z, 0, dir.x);
       const g = H.height(b.x, b.z);
       if (this.viewMode === 1 && (A.land || A.putt)) {
         // looking at the landing area (or, putting, at the hole from above)
@@ -975,6 +982,15 @@ export class GolfRunner {
     if (Math.abs(cam.fov - c.fov) > 0.01) { cam.fov = c.fov; cam.updateProjectionMatrix(); }
   }
 
+  // The camera while aiming doesn't swing round with every touch of the aim: it holds still, so the line and the landing
+  // target can be seen moving across the screen, and only turns once the aim gets near the edge of the view.
+  aimCamHeading(h, putt) {
+    if (this.camHead == null) this.camHead = h;
+    const d = Math.atan2(Math.sin(h - this.camHead), Math.cos(h - this.camHead));
+    const dz = putt ? 0.15 : 0.2;
+    if (Math.abs(d) > dz) this.camHead += (Math.abs(d) - dz) * Math.sign(d);
+    return this.camHead;
+  }
   // The follow camera (as in the friendliest golf games): a beat behind the golfer to see the strike, then it rides along
   // behind the ball and a little above it, all the way up and down, eases off as it lands, and settles behind it as it rolls
   // to a stop. The way it faces turns smoothly with the ball's curve; it never dips into the ground or a tree.

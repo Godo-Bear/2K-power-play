@@ -611,6 +611,32 @@ function buildGallery(H, T, count, pin) {
 
 // a tube along a curve whose radius grows with the distance from where it starts: from behind the golfer it reads as a
 // line of even width all the way out, not a fat pole in front of the lens
+// a tube with u running along it (for a dashed look), getting wider away from the start so it reads from far off:
+// width [near, far] in metres, reached by the end of the curve
+function ribbonTube(curve, segs, radial, start, width, L) {
+  const frames = curve.computeFrenetFrames(segs, false);
+  const pos = [], uv = [], idx = [];
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    curve.getPointAt(i / segs, p);
+    const rad = width[0] + (width[1] - width[0]) * Math.min(1, p.distanceTo(start) / Math.max(1, L * 0.8));
+    for (let j = 0; j < radial; j++) {
+      const a = j / radial * Math.PI * 2;
+      n.copy(frames.normals[i]).multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i], Math.sin(a));
+      pos.push(p.x + n.x * rad, p.y + n.y * rad, p.z + n.z * rad);
+      uv.push(i / segs, j / radial);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) {
+    const a = i * radial + j, b = i * radial + (j + 1) % radial, c = a + radial, d = b + radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
 function taperedTube(curve, segs, radial, start) {
   const frames = curve.computeFrenetFrames(segs, false);
   const pos = [], idx = [];
@@ -673,6 +699,22 @@ export class GolfView {
     this.ballGlow.visible = false;
     this.glowOn = false;
     this.scene.add(this.ballGlow);
+    // and a little marker over the ball when it is a long way off, so it can always be found
+    const mcv = document.createElement('canvas'); mcv.width = mcv.height = 64;
+    const mg = mcv.getContext('2d');
+    mg.beginPath(); mg.moveTo(10, 14); mg.lineTo(54, 14); mg.lineTo(32, 50); mg.closePath();
+    mg.lineJoin = 'round'; mg.lineWidth = 7; mg.strokeStyle = 'rgba(5,10,8,0.85)'; mg.stroke();
+    mg.fillStyle = '#ffd84a'; mg.fill();
+    this.ballMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(mcv), transparent: true, depthWrite: false, depthTest: false, toneMapped: false }));
+    this.ballMark.renderOrder = 9;
+    this.ballMark.visible = false;
+    this.scene.add(this.ballMark);
+    // a ring on the ground round the ball once it has stopped, so you see straight away where it finished
+    this.ballRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, toneMapped: false }));
+    this.ballRing.renderOrder = 8;
+    this.ballRing.visible = false;
+    this.ringOn = false;
+    this.scene.add(this.ballRing);
     // a wooden tee for the tee shot, and the other players' balls (a coin marks one on the green)
     this.teePeg = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.0025, 0.05, 8).translate(0, -0.025, 0), new THREE.MeshStandardMaterial({ color: 0xf4efe2, roughness: 0.6 }));
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.0095, 0.006, 10).translate(0, 0.003, 0), this.teePeg.material);
@@ -686,15 +728,31 @@ export class GolfView {
     this.tracer = null;
     this.tracerMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false });
     // aiming: a ring where the shot is meant to land, the predicted flight, the putting line
+    // the landing target: a bold bullseye laid on the ground where the shot will come down (drawn over everything, so a
+    // hill or a tree never hides it), gently pulsing; the predicted flight is a dashed ribbon that stays thick far away
     this.aimRing = new THREE.Group();
-    const ringM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-    const ring1 = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2), ringM);
-    const ring2 = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.22, 20).rotateX(-Math.PI / 2), ringM);
-    this.aimRing.add(ring1, ring2);
-    this.aimRing.renderOrder = 5;
+    const tm = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, toneMapped: false, side: THREE.DoubleSide });
+    const disc = (r0, r1, m, n = 48) => { const o = new THREE.Mesh(new THREE.RingGeometry(r0, r1, n).rotateX(-Math.PI / 2), m); o.renderOrder = 7; return o; };
+    this.aimRing.add(
+      disc(0, 1, tm(0xffffff, 0.16)),                 // a light wash over the whole target
+      disc(0.88, 1, tm(0xffffff, 0.95)),              // the white rim
+      disc(0.62, 0.78, tm(0x35c8ff, 0.9)),            // sky blue
+      disc(0.36, 0.52, tm(0xffc531, 0.95)),           // gold
+      disc(0, 0.2, tm(0xff4d2e, 0.95), 24),           // the red bullseye
+    );
+    // four small arrows on the rim pointing in
+    const arrowG = new THREE.BufferGeometry();
+    arrowG.setAttribute('position', new THREE.Float32BufferAttribute([-0.09, 0, -1.08, 0.09, 0, -1.08, 0, 0, -0.9], 3));
+    const arrowM = tm(0xffffff, 0.95);
+    for (let i = 0; i < 4; i++) { const a = new THREE.Mesh(arrowG, arrowM); a.rotation.y = i * Math.PI / 2 + Math.PI / 4; a.renderOrder = 7; this.aimRing.add(a); }
     this.aimRing.visible = false;
+    this.aimBase = 1;
     this.scene.add(this.aimRing);
-    this.arcMat = new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 1.2, gapSize: 0.8, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false });
+    const dcv = document.createElement('canvas'); dcv.width = 64; dcv.height = 4;
+    const dg = dcv.getContext('2d'); dg.fillStyle = '#fff'; dg.fillRect(0, 0, 40, 4);
+    const dtex = new THREE.CanvasTexture(dcv); dtex.wrapS = THREE.RepeatWrapping;
+    this.arcMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: dtex, alphaMap: dtex, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false });
+    this.arcMat.userData.tex = dtex;
     this.arc = null;
     this.puttLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false });
     this.puttLine = null;
@@ -843,8 +901,9 @@ export class GolfView {
     }
     return out;
   }
-  // the glow round the ball (on while it flies)
+  // the glow round the ball (on while it flies), and the ring round it where it stops
   setBallGlow(on) { this.glowOn = !!on; }
+  setBallRing(on) { this.ringOn = !!on; this.ringT = 0; }
   // is the view from a to b clear of tree trunks and leaves? (a and b are { x, y, z })
   lineClear(a, b) {
     const H = this.H;
@@ -912,19 +971,30 @@ export class GolfView {
     if (x == null) { this.aimRing.visible = false; return; }
     const y = this.H.height(x, z);
     this.aimRing.position.set(x, y + 0.08, z);
+    // lying on the slope
+    const n = this.H.normal(x, z, {});
+    this.aimRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(n.x, n.y, n.z));
+    this.aimQ = this.aimRing.quaternion.clone();
+    this.aimBase = radius;
     this.aimRing.scale.setScalar(radius);
     this.aimRing.visible = true;
   }
   // the predicted flight as a dashed line: pts = [t, x, y, z, ...]
-  showArc(pts) {
+  // ground: a putt's roll (thin, just over the grass) rather than a flight
+  showArc(pts, ground = false) {
     if (this.arc) { this.scene.remove(this.arc); this.arc.geometry.dispose(); this.arc = null; }
     if (!pts) return;
     const P = [];
-    for (let i = 0; i < pts.length; i += 4) P.push(new THREE.Vector3(pts[i + 1], pts[i + 2] + 0.05, pts[i + 3]));
-    const geo = new THREE.BufferGeometry().setFromPoints(P);
-    this.arc = new THREE.Line(geo, this.arcMat);
-    this.arc.computeLineDistances();
-    this.arc.renderOrder = 5;
+    for (let i = 0; i < pts.length; i += 4) P.push(new THREE.Vector3(pts[i + 1], pts[i + 2] + (ground ? 0.02 : 0.05), pts[i + 3]));
+    if (P.length < 2) return;
+    const curve = new THREE.CatmullRomCurve3(P);
+    const L = curve.getLength();
+    const segs = Math.min(320, Math.max(12, Math.round(L * (ground ? 6 : 1.2))));
+    const geo = ribbonTube(curve, segs, 5, P[0], ground ? [0.012, 0.012] : [0.025, 0.11], L);
+    this.arcMat.userData.tex.repeat.x = L / (ground ? 0.45 : 3.2);
+    this.arc = new THREE.Mesh(geo, this.arcMat);
+    this.arc.frustumCulled = false;
+    this.arc.renderOrder = 6;
     this.scene.add(this.arc);
   }
   // the putt's starting line: a short strip along the ground
@@ -1005,9 +1075,46 @@ export class GolfView {
     }
     // the ball stays a visible dot from far away
     const d = this.camera.position.distanceTo(this.ball.position);
-    this.ball.scale.setScalar(Math.max(1, d / (this.glowOn ? 12 : 24)));
-    this.ballGlow.visible = this.glowOn && this.ball.visible;
-    if (this.ballGlow.visible) { this.ballGlow.position.copy(this.ball.position); this.ballGlow.scale.setScalar(Math.max(0.12, d * 0.028)); }
+    this.ball.scale.setScalar(Math.max(1, d / (this.glowOn ? 11 : 13)));
+    // the glow: bright in the air, softer on the ground, and gone right up close (where it would only be a haze)
+    const near = clamp((d - 1.5) / 5, 0, 1);
+    this.ballGlow.visible = this.ball.visible && (this.glowOn || near > 0);
+    if (this.ballGlow.visible) {
+      this.ballGlow.position.copy(this.ball.position);
+      this.ballGlow.scale.setScalar(Math.max(0.12, d * (this.glowOn ? 0.032 : 0.022)));
+      this.ballGlow.material.opacity = this.glowOn ? 1 : 0.85 * near;
+    }
+    // the ring round it where it stopped: it opens out, then breathes
+    this.ballRing.visible = this.ringOn && this.ball.visible;
+    if (this.ballRing.visible) {
+      this.ringT = (this.ringT || 0) + dt;
+      const grow = Math.min(1, this.ringT / 0.35);
+      const g = this.H ? this.H.height(this.ball.position.x, this.ball.position.z) : this.ball.position.y;
+      this.ballRing.position.set(this.ball.position.x, g + 0.03, this.ball.position.z);
+      this.ballRing.scale.setScalar(Math.max(0.3, d * 0.03) * (0.4 + 0.6 * grow) * (1 + Math.sin(this.time * 4) * 0.06));
+    }
+    // the marker over it, from far away (about the same size on screen whatever the distance)
+    const far = clamp((d - 28) / 20, 0, 1);
+    this.ballMark.visible = this.ball.visible && far > 0;
+    if (this.ballMark.visible) {
+      this.ballMark.position.copy(this.ball.position).y += d * 0.03 + 0.4 + Math.sin(this.time * 4) * d * 0.004;
+      this.ballMark.scale.setScalar(d * 0.03);
+      this.ballMark.material.opacity = far;
+    }
+    // the landing target keeps a size you can see from the tee, and pulses. Seen from low down (behind the golfer, a
+    // long way back) a target lying flat would be a sliver, so it tips up towards the camera to about 30 degrees.
+    if (this.aimRing.visible) {
+      const cam = this.camera.position, rp = this.aimRing.position;
+      const dt = cam.distanceTo(rp);
+      this.aimRing.scale.setScalar(Math.max(this.aimBase, dt * 0.026) * (1 + Math.sin(this.time * 3.2) * 0.035));
+      const elev = Math.asin(clamp((cam.y - rp.y) / Math.max(1e-3, dt), -1, 1));
+      const tilt = clamp(0.52 - elev, 0, 0.52);
+      if (tilt > 0.01 && this.aimQ) {
+        const vx = cam.x - rp.x, vz = cam.z - rp.z, l = Math.hypot(vx, vz) || 1;
+        const n = new THREE.Vector3(vx / l * Math.sin(tilt), Math.cos(tilt), vz / l * Math.sin(tilt));
+        this.aimRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+      } else if (this.aimQ) this.aimRing.quaternion.copy(this.aimQ);
+    }
   }
   render() { this.renderer.render(this.scene, this.camera); }
   dispose() { this.unloadHole(); }
