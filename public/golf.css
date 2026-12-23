@@ -265,3 +265,88 @@ select.g-input option { color: #111; }
 .g-ctl .soc-btn.on { border-color: var(--gold); color: var(--gold); }
 .g-pause.ctl .g-pbox { width: min(760px, 94vw); max-height: 88vh; overflow: auto; text-align: left; }
 .g-pause.ctl .g-ctl { font-size: 13px; }
+
+/* ---------- Putt Park: the round's overlay ---------- */
+.pp-hud { position: fixed; inset: 0; z-index: 12; pointer-events: none; display: none; font-family: var(--font); color: #f3f6f2; --pp: #49e08a; }
+.pp-hud[data-theme="canyon"] { --pp: #ffa24a; }
+.pp-hud[data-theme="neon"] { --pp: #35f0ff; }
+.pp-tl { position: absolute; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 8px; }
+.pp-hole { display: flex; align-items: stretch; background: var(--gpanel); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; overflow: hidden; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+.pp-hole .pp-hn { display: grid; place-items: center; min-width: 52px; font: 900 30px var(--display); color: #08140d; background: linear-gradient(160deg, var(--pp), #f5c84c); }
+.pp-hole > div { display: flex; flex-direction: column; justify-content: center; padding: 6px 14px 6px 12px; gap: 1px; }
+.pp-name { font: 900 17px var(--display); letter-spacing: .03em; text-transform: uppercase; }
+.pp-par { font-size: 11px; font-weight: 700; letter-spacing: .1em; opacity: .75; }
+.pp-stroke { align-self: flex-start; background: var(--gpanel); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; border: 1px solid rgba(255,255,255,0.1); }
+.pp-stroke:empty { display: none; }
+.pp-players { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.pp-p { display: flex; align-items: center; gap: 8px; background: var(--gpanel); border-radius: 999px; padding: 5px 12px 5px 8px; font-size: 13px; border: 1px solid rgba(255,255,255,0.1); opacity: .7; }
+.pp-p.on { opacity: 1; border-color: var(--pp); box-shadow: 0 0 0 1px var(--pp) inset; }
+.pp-p i, .pp-card i, .pp-ebox i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0,0,0,0.35); margin-right: 6px; vertical-align: -1px; }
+.pp-p b { font-weight: 800; }
+.pp-p span { font-weight: 900; color: var(--pp); min-width: 22px; text-align: right; }
+.pp-tip { position: absolute; left: 50%; top: max(16px, env(safe-area-inset-top)); transform: translateX(-50%); max-width: min(520px, 60vw); text-align: center; font-size: 13px; font-weight: 700; padding: 7px 14px; border-radius: 12px; background: var(--gpanel); border: 1px solid rgba(255,255,255,0.12); display: none; }
+.pp-tip.on { display: block; }
+.pp-meter { position: absolute; left: 50%; bottom: max(34px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(520px, calc(100vw - 40px)); display: none; }
+.pp-meter.on { display: block; }
+.pp-track { position: relative; height: 22px; border-radius: 11px; background: rgba(4,10,7,0.72); border: 1px solid rgba(255,255,255,0.18); overflow: visible; }
+.pp-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 11px; background: linear-gradient(90deg, rgba(73,224,138,0.9), #f5c84c 70%, #ff6b4a); box-shadow: 0 0 14px rgba(245,200,76,0.35); }
+.pp-guide { position: absolute; top: -7px; bottom: -7px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--gold); box-shadow: 0 0 8px rgba(245,200,76,0.8); }
+.pp-mlabel { text-align: center; margin-top: 8px; font-size: 13px; font-weight: 800; letter-spacing: .06em; text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
+.pp-help { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 11px; opacity: .75; white-space: nowrap; text-shadow: 0 1px 4px rgba(0,0,0,0.9); }
+.pp-help b { color: #fff; }
+.pp-banner { position: absolute; left: 50%; top: 22%; transform: translate(-50%, -10px); text-align: center; opacity: 0; transition: opacity .3s, transform .3s; }
+.pp-banner.show { opacity: 1; transform: translate(-50%, 0); }
+.pp-banner b { display: block; font: 900 clamp(28px, 4.6vw, 56px) var(--display); font-style: italic; text-transform: uppercase; letter-spacing: .03em; text-shadow: 0 4px 20px rgba(0,0,0,0.65); }
+.pp-banner span { display: inline-block; margin-top: 6px; font-size: 14px; font-weight: 800; letter-spacing: .06em; padding: 5px 14px; border-radius: 999px; background: rgba(4,10,7,0.72); }
+.pp-banner.good b { background: linear-gradient(90deg, #ffe58a, var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pp-banner.bad b { color: #ff8f8f; }
+.pp-banner.hole b { font-size: clamp(34px, 6vw, 72px); }
+.pp-touch { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); display: none; gap: 8px; align-items: flex-end; pointer-events: auto; }
+@media (pointer: coarse) { .pp-touch { display: flex; } .pp-help { display: none; } .pp-meter { bottom: 110px; } }
+.pp-tb { width: 46px; height: 46px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); background: var(--gpanel); color: #fff; font-size: 16px; }
+.pp-putt { width: 86px; height: 86px; border-radius: 50%; border: 2px solid var(--pp); background: rgba(6,14,10,0.85); color: #fff; font: 900 16px var(--display); letter-spacing: .08em; touch-action: none; }
+.pp-card { position: absolute; inset: 0; display: none; place-items: center; background: rgba(2,6,4,0.55); pointer-events: auto; }
+.pp-card.on { display: grid; }
+.pp-cbox, .pp-ebox { background: var(--panel); border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; padding: 18px 22px; max-width: 94vw; overflow-x: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+.pp-cbox h3 { margin: 0 0 10px; font: 900 20px var(--display); }
+.pp-cbox table { border-collapse: collapse; font-size: 14px; }
+.pp-cbox th, .pp-cbox td { padding: 6px 9px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.pp-cbox th:first-child { text-align: left; white-space: nowrap; }
+.pp-cbox tr.par td { opacity: .65; }
+.pp-cbox .cur { background: rgba(255,255,255,0.07); }
+.pp-cbox td.under { color: #5dff9a; font-weight: 900; }
+.pp-cbox td.over { color: #ff9d8a; }
+.pp-cbox td.ace { color: var(--gold); text-shadow: 0 0 8px rgba(245,200,76,0.7); }
+.pp-cbox td.tot { font-weight: 900; }
+.pp-pause { position: absolute; inset: 0; display: none; place-items: center; background: rgba(2,5,3,0.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: auto; }
+.pp-pause.on { display: grid; }
+.pp-pbox { background: var(--panel); border: 1px solid rgba(255,255,255,0.18); border-radius: 18px; padding: 22px 26px; min-width: min(340px, 90vw); text-align: center; }
+.pp-pbox h2 { margin: 0 0 14px; font: 900 28px var(--display); }
+.pp-pbtns { display: flex; flex-direction: column; gap: 8px; }
+.pp-pause.ctl .pp-pbox { width: min(760px, 94vw); max-height: 88vh; overflow: auto; text-align: left; }
+.pp-pause.ctl .pp-pbtns { flex-direction: row; justify-content: flex-end; }
+.pp-end { position: absolute; inset: 0; display: none; place-items: center; background: rgba(2,6,4,0.55); pointer-events: auto; }
+.pp-end.on { display: grid; }
+.pp-ebox { text-align: center; min-width: min(420px, 92vw); }
+.pp-ebox small { font-size: 11px; letter-spacing: .14em; opacity: .7; font-weight: 800; }
+.pp-ebox h2 { margin: 6px 0 12px; font: 900 34px var(--display); text-transform: uppercase; font-style: italic; }
+.pp-ebox table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 15px; }
+.pp-ebox td { padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); text-align: left; }
+.pp-ebox td.n { text-align: right; }
+.pp-ebox .under { color: #5dff9a; } .pp-ebox .over { color: #ff9d8a; }
+
+/* the Putt Park tile and page */
+.g-grid .t-career { grid-column: 2; }
+.g-grid .t-putt { grid-column: 3; grid-row: 1; --tg: rgba(53,240,255,0.3); border-color: rgba(53,240,255,0.35); background: linear-gradient(150deg, rgba(18,70,92,0.9), rgba(70,20,72,0.88) 60%, rgba(6,10,20,0.94)); }
+@media (max-width: 760px) { .g-grid .t-career, .g-grid .t-putt { grid-column: auto; grid-row: auto; } }
+.pp-holes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pp-hcard { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: inherit; cursor: pointer; font: inherit; }
+.pp-hcard:hover, .pp-hcard:focus-visible { border-color: var(--gold); outline: none; }
+.pp-hcard b { display: block; font: 900 15px var(--display); }
+.pp-hcard small { opacity: .7; font-size: 11px; }
+.pp-hcard[data-theme="garden"] { border-left: 4px solid #49e08a; }
+.pp-hcard[data-theme="canyon"] { border-left: 4px solid #ffa24a; }
+.pp-hcard[data-theme="neon"] { border-left: 4px solid #35f0ff; }
+.pp-names { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pp-names input { width: 130px; }
+@media (max-width: 640px) { .pp-holes { grid-template-columns: 1fr 1fr; } }

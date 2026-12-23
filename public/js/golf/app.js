@@ -10,6 +10,8 @@ import { opponents, makeOutfit, SKINS, HAIRS, SHIRTS, PANTS, COUNTRIES, flagOf }
 import * as Modes from './modes.js';
 import { controlsTable } from './controls.js';
 import { openOnline } from './online.js';
+import { PuttRunner } from './putt/runner.js';
+import { HOLES as PUTT_HOLES, THEMES as PUTT_THEMES, PARK_PAR } from './putt/course.js';
 import { sfx, startMusic, stopMusic, initAudio } from '../audio.js';
 import * as Pass from '../pass.js';
 
@@ -81,6 +83,7 @@ export function createGolf(ctx) {
           </div>
         </div>
         <button type="button" class="tile t-career" id="golfCareer"><span class="t-icon">🏌</span><span class="t-title">Pro Career</span><span class="t-sub" id="golfCareerSub"></span></button>
+        <button type="button" class="tile t-putt" id="golfPutt"><span class="t-icon">🌀</span><span class="t-title">Putt Park</span><span class="t-sub" id="golfPuttSub"></span></button>
         <button type="button" class="tile t-online" id="golfOnline"><span class="t-icon">⇄</span><span class="t-title">Online</span><span class="t-sub">Play a round with friends</span></button>
         <button type="button" class="tile t-season" id="golfMajors"><span class="t-icon">🏆</span><span class="t-title">The Majors</span><span class="t-sub" id="golfMajorsSub"></span></button>
         <button type="button" class="tile t-manager" id="golfApex"><span class="t-icon">◆</span><span class="t-title">Apex League</span><span class="t-sub" id="golfApexSub"></span></button>
@@ -174,6 +177,8 @@ export function createGolf(ctx) {
     $('#golfMajorsSub').textContent = sub.majors;
     $('#golfApexSub').textContent = sub.apex;
     $('#golfChalSub').textContent = sub.chal;
+    const pr = recs.putt || {};
+    $('#golfPuttSub').textContent = pr.best ? `Best ${toParText(pr.best.toPar)} · ${pr.aces || 0} holes in one` : 'Crazy golf: loops, jumps, a windmill';
     $('#golfTip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
   }
   function openHub() {
@@ -198,6 +203,7 @@ export function createGolf(ctx) {
   $('#golfApex').addEventListener('click', () => { sfx.menu(); Modes.apex(A); });
   $('#golfChal').addEventListener('click', () => { sfx.menu(); Modes.challenges(A); });
   $('#golfOnline').addEventListener('click', () => { sfx.menu(); Modes.online(A); });
+  $('#golfPutt').addEventListener('click', () => { sfx.menu(); openPutt(); });
 
   // ---------- Pages ----------
   function page(title, html, back, wire) {
@@ -411,6 +417,86 @@ export function createGolf(ctx) {
     openHub();
   }
 
+  // ---------- Putt Park ----------
+  const ZONES = [['all', 'All 9 holes', [0, 1, 2, 3, 4, 5, 6, 7, 8]], ['garden', 'The Garden · 1–3', [0, 1, 2]], ['canyon', 'The Canyon · 4–6', [3, 4, 5]], ['neon', 'Neon Nights · 7–9', [6, 7, 8]]];
+  function puttPrefs() {
+    if (!prefs.putt) prefs.putt = { players: 1, names: [me.name || 'You', 'Player 2', 'Player 3', 'Player 4'], assist: 'full' };
+    return prefs.putt;
+  }
+  function openPutt() {
+    const pp = puttPrefs(), pr = recs.putt || {};
+    const names = () => `<div class="pp-names">${[...Array(pp.players).keys()].map((i) => `<input class="g-input" data-n="${i}" maxlength="14" value="${esc(pp.names[i] || `Player ${i + 1}`)}" aria-label="Player ${i + 1} name">`).join('')}</div>`;
+    const html = `
+      <p class="hint" style="margin-top:-4px">Nine crazy-golf holes in three gardens: bank shots, a windmill, flower bumpers, a jump over the river, a loop, a volcano, glowing tubes, sliding blocks and the funnel. Par ${PARK_PAR}.</p>
+      <div class="soc-cols">
+        <div><h3>Play</h3>
+          <div class="soc-row" style="flex-wrap:wrap;gap:8px">${ZONES.map(([id, label], i) => `<button type="button" class="soc-btn${i === 0 ? ' primary' : ''}" data-zone="${id}">${esc(label)}</button>`).join('')}</div>
+          <h3 style="margin-top:16px">Practice a hole</h3>
+          <div class="pp-holes">${PUTT_HOLES.map((h, i) => `<button type="button" class="pp-hcard" data-theme="${h.theme}" data-hole="${i}"><b>${i + 1}. ${esc(h.name)}</b><small>Par ${h.par} · ${esc(PUTT_THEMES[h.theme].label)}</small></button>`).join('')}</div>
+        </div>
+        <div><h3>Players</h3>
+          <p class="hint">Take turns on one screen: each player finishes the hole, then the next goes.</p>
+          ${seg('players', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], pp.players)}
+          <div class="pp-nwrap">${names()}</div>
+          <p class="hint" style="margin-top:12px">Help</p>${seg('assist', [['full', 'Full: the path and the strength'], ['partial', 'Aim line'], ['none', 'None']], pp.assist)}
+          <h3 style="margin-top:14px">Your Putt Park records</h3>
+          <table class="soc-table"><tr><td>Best 9 holes</td><td class="n">${pr.best ? `${toParText(pr.best.toPar)} (${pr.best.strokes})` : '—'}</td></tr><tr><td>Holes in one</td><td class="n">${pr.aces || 0}</td></tr><tr><td>Rounds</td><td class="n">${pr.rounds || 0}</td></tr></table>
+        </div>
+      </div>
+      <div class="soc-row end"><button type="button" class="soc-btn" data-ctl>Controls</button></div>`;
+    page('Putt Park', html, openHub, (el) => {
+      const saveNames = () => el.querySelectorAll('[data-n]').forEach((i) => { pp.names[Number(i.dataset.n)] = (i.value || '').trim().slice(0, 14) || `Player ${Number(i.dataset.n) + 1}`; });
+      wireSegs(el, pp, (k) => { if (k === 'players') { saveNames(); el.querySelector('.pp-nwrap').innerHTML = names(); } });
+      el.querySelectorAll('[data-zone]').forEach((b) => b.addEventListener('click', () => { saveNames(); persist(); sfx.select(); playPutt(ZONES.find((z) => z[0] === b.dataset.zone)[2]); }));
+      el.querySelectorAll('[data-hole]').forEach((b) => b.addEventListener('click', () => { saveNames(); persist(); sfx.select(); playPutt([Number(b.dataset.hole)], true); }));
+      el.querySelector('[data-ctl]').addEventListener('click', () => { saveNames(); persist(); sfx.menu(); openControls(openPutt); });
+    });
+  }
+  function playPutt(holes, practice = false) {
+    const pp = puttPrefs();
+    stopBg();
+    if (ctx.music && ctx.music()) stopMusic();
+    ctx.show(null);
+    cur = null;
+    const rr = () => Math.random();
+    const players = [...Array(pp.players).keys()].map((i) => (i === 0
+      ? { name: pp.names[0] || me.name || 'You', look: { ...me.look }, outfit: me.outfit }
+      : { name: pp.names[i] || `Player ${i + 1}`, look: { skin: SKINS[Math.floor(rr() * SKINS.length)], hair: HAIRS[Math.floor(rr() * HAIRS.length)], hairStyle: [1, 2, 3, 5, 8, 11][Math.floor(rr() * 6)], beard: rr() < 0.3 ? 1 : 0, height: 1.66 + rr() * 0.24 }, outfit: makeOutfit(rr) }));
+    let runner;
+    const done = () => {
+      if (A.runner !== runner) return false;
+      runner.dispose(); A.runner = null;
+      if (ctx.music && ctx.music()) startMusic();
+      return true;
+    };
+    runner = new PuttRunner({ renderer: ctx.renderer, lite: lite(), shadows: gfx() !== 'low' }, {
+      holes, players, assist: pp.assist,
+      onEnd: (result) => { if (!done()) return; const line = puttFinished(result, practice); openPutt(); if (line) setTimeout(() => toast(line, 4), 400); },
+      onQuit: () => { if (done()) openPutt(); },
+      onAgain: () => { const r = runner.result; if (!done()) return; const line = puttFinished(r, practice); if (line) setTimeout(() => toast(line, 4), 400); playPutt(holes, practice); },
+    });
+    A.runner = runner;
+    applySize();
+    runner.start();
+  }
+  // a finished Putt Park round: records, and Power Pass XP for three holes or more
+  function puttFinished(result, practice) {
+    if (!result) return '';
+    const p = result.players[0], n = result.holes.length;
+    const pr = recs.putt || (recs.putt = { rounds: 0, aces: 0, best: null });
+    pr.aces = (pr.aces || 0) + p.card.filter((s) => s === 1).length;
+    if (!practice) pr.rounds = (pr.rounds || 0) + 1;
+    if (n === 9 && (!pr.best || p.toPar < pr.best.toPar)) pr.best = { toPar: p.toPar, strokes: p.total };
+    persist();
+    if (practice || n < 3) return '';
+    try {
+      const won = result.players.length > 1 ? result.winnerIdx === 0 : p.toPar < 0;
+      const res = Pass.awardGame({ won, pts: Math.max(0, Math.round(n * 3 - p.toPar * 6)), mode: 'quick', big: p.card.filter((s) => s === 1).length, played: Math.min(1, n / 9) });
+      const up = res.after.level > res.before.level;
+      return `+${res.xp} XP · +${res.coins + res.levelCoins} coins${up ? ` · LEVEL ${res.after.level}!` : ''}`;
+    } catch { return ''; }
+  }
+
   // ---------- Open, close, the loop ----------
   function open() {
     initAudio();
@@ -436,5 +522,6 @@ export function createGolf(ctx) {
 
   Object.assign(A, { open, close, frame, openHub, page, play, toast, finished, seg, wireSegs, persist, humanPlayer, proPlayer, openLook, openSettings, capturing: () => !!(ctlTable && ctlTable.capturing()), user: ctx.user || (() => null), token: ctx.token || (() => null) });
   A.openOnline = () => openOnline(A);
+  A.openPutt = openPutt; A.playPutt = playPutt;
   return A;
 }

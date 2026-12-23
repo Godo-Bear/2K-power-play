@@ -6,6 +6,7 @@
 //     everyone up, and the browser's copy of the round (the server's shots replayed) ending with a different card
 //   - the tours: duplicate golfer names, event names or sponsors, fields of the wrong size, prize money that doesn't add up
 //   - the controls: two actions on one key
+//   - Putt Park: a hole that can't be built, a putt that never stops or stops in mid-air or off the course
 //
 // usage:  npm run golf-check                  (every course, 4 holes on two days, three golfers, then the other checks)
 //         npm run golf-check -- --holes 18
@@ -18,6 +19,8 @@ import { world, ONLINE_ATTR } from '../public/js/golf/golfers.js';
 import { schedule, makeEvent, simField, endRound, results, simRound, TOURS } from '../public/js/golf/tour.js';
 import { ACTIONS, defaultBindings, setKey } from '../public/js/golf/controls.js';
 import { GolfServerRound, holesOf } from '../src/sim/golf-server.js';
+import { buildHole as buildPuttHole, HOLES as PUTT_HOLES } from '../public/js/golf/putt/course.js';
+import { newBall, strike as puttStrike, step as puttStep, moving as puttMoving, surfaceBelow, DT as PUTT_DT, R as PUTT_R } from '../public/js/golf/putt/physics.js';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const HOLES = Math.min(18, Math.max(1, Number(arg('holes', 4))));
@@ -184,6 +187,37 @@ console.log(`  average for 18 holes: ${PLAYERS.map((p, i) => `${p.name} ${per18[
   setKey(b, 'swing', 0, 'KeyQ');
   const owners = ACTIONS.filter((a) => b.keys[a].includes('KeyQ'));
   if (owners.length !== 1) bad(`controls: after rebinding, Q does ${owners.join(' and ')}`);
+}
+
+// ---------- Putt Park ----------
+// every hole builds; putts in every direction at every strength from the tee finish (no ball rolling for ever, no NaN)
+// and stop somewhere real: resting on the carpet, in the cup, or out of play
+{
+  let shots = 0, holed = 0;
+  PUTT_HOLES.forEach((_, i) => {
+    let W;
+    try { W = buildPuttHole(i); } catch (e) { bad(`putt park: hole ${i + 1} doesn't build (${e.message})`); return; }
+    const n = (v) => Number.isFinite(v);
+    if (![W.tee.x, W.tee.y, W.tee.z, W.cup.x, W.cup.y, W.cup.z].every(n)) bad(`putt park: ${W.name} has a tee or cup that isn't a number`);
+    const sc = surfaceBelow(W, W.cup.x, W.cup.z, W.cup.y + 0.05);
+    if (!sc || Math.abs(sc.h - W.cup.y) > 0.01 || sc.pad.mat === 'oob') bad(`putt park: ${W.name}'s cup isn't on the carpet`);
+    for (let a = 0; a < 24; a++) for (const v of [0.6, 1.4, 2.2, 3.0, 4.2, 5.6]) {
+      const h = W.tee.heading + ((a / 24) - 0.5) * Math.PI * 1.6;
+      const b = newBall(W.tee.x, W.tee.y + PUTT_R, W.tee.z);
+      puttStrike(W, b, h, v);
+      let t = 1.7 * i + a * 0.13, k = 0;
+      while (puttMoving(b) && k < 45 * 600) { puttStep(W, b, t, PUTT_DT); t += PUTT_DT; k++; b.events.length = 0; }
+      shots++;
+      const where = `${W.name}, ${v} m/s at ${(h * 57.3).toFixed(0)}°`;
+      if (![b.x, b.y, b.z].every(n)) { bad(`putt park: NaN ball on ${where}`); continue; }
+      if (puttMoving(b)) { bad(`putt park: the ball never stops on ${where} (${b.mode})`); continue; }
+      if (b.mode === 'holed') { holed++; continue; }
+      if (b.mode === 'out') continue;
+      const s = surfaceBelow(W, b.x, b.z, b.y);
+      if (!s || s.pad.mat === 'oob' || s.pad.mat === 'water' || Math.abs(b.y - PUTT_R - s.h) > 0.01) bad(`putt park: on ${where} the ball stops in the air or off the course at (${b.x.toFixed(2)}, ${b.y.toFixed(2)}, ${b.z.toFixed(2)})`);
+    }
+  });
+  console.log(`putt park: ${PUTT_HOLES.length} holes, ${shots} putts from the tee (${holed} holed)`);
 }
 
 if (problems.length) {

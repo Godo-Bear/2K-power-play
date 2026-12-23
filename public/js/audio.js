@@ -158,6 +158,11 @@ export const sfx = {
   splash() { noiseBurst(0.6, 1100, 'lowpass', 0.38, 0.6); noiseBurst(0.25, 3000, 'bandpass', 0.12, 0.8); },
   leaves() { noiseBurst(0.4, 2600, 'bandpass', 0.16, 0.5); tone(240, 0.06, 'square', 0.04, 150); },
   knock() { tone(330, 0.09, 'triangle', 0.2, 180); noiseBurst(0.05, 1400, 'bandpass', 0.14); },
+  // Putt Park: the ball tapping a rail, a bumper's boing, a boost pad and a tube
+  tap(p = 0.5) { tone(240 + 160 * p, 0.06, 'triangle', 0.05 + 0.13 * p, 150); noiseBurst(0.03, 1700, 'bandpass', 0.03 + 0.08 * p); },
+  boing() { tone(190, 0.28, 'sine', 0.24, 560); tone(380, 0.2, 'triangle', 0.06, 900, 0.02); },
+  zoom() { tone(260, 0.4, 'sawtooth', 0.05, 1000); noiseBurst(0.35, 2600, 'bandpass', 0.07, 1); },
+  tube() { tone(620, 0.55, 'sine', 0.07, 180); noiseBurst(0.6, 1500, 'bandpass', 0.06, 0.6); tone(900, 0.12, 'sine', 0.05, 1500, 0.5); },
   applause(n = 1) {
     if (!ctx || quiet) return;
     const claps = Math.round(14 + 40 * n);
