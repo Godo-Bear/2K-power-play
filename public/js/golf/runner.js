@@ -38,6 +38,8 @@ export class GolfRunner {
     this.view.resize(innerWidth, innerHeight);
     this.hud = new GolfHud();
     this.hud.onAct = (a, el) => this.act(a, el);
+    // a click or tap on the scorecard closes it (or, at the end of a hole, carries on)
+    this.hud.$('.g-card').addEventListener('click', () => { if (this.cardOpen && !this.paused) this.act('card'); });
     this.golfers = cfg.players.map((p, i) => {
       const G = makeGolfer(this.view.scene, { rec: p.look || {}, outfit: p.outfit || {}, idx: i, user: p.human });
       showGolfer(G, false);
@@ -146,8 +148,8 @@ export class GolfRunner {
       case 'pause': if (this.phase !== 'done') this.setPause(true); return;
       case 'resume': this.setPause(false); return;
       case 'quit': this.setPause(false); this.finish(true); return;
-      case 'card': this.cardOpen = !this.cardOpen; this.hud.card(this.Rd, this.cardOpen, this.cfg.title); sfx.menu(); if (this.phase === 'holeEnd' && !this.cardOpen) this.t = 99; return;
-      case 'pauseCard': this.setPause(false); this.cardOpen = true; this.hud.card(this.Rd, true, this.cfg.title); return;
+      case 'card': this.cardOpen = !this.cardOpen; this.hud.card(this.Rd, this.cardOpen, this.cfg.title, this.cardHint()); sfx.menu(); if (this.phase === 'holeEnd' && !this.cardOpen) this.t = 99; return;
+      case 'pauseCard': this.setPause(false); this.cardOpen = true; this.hud.card(this.Rd, true, this.cfg.title, this.cardHint()); return;
       case 'controls': this.openControls(); return;
       default: break;
     }
@@ -340,6 +342,14 @@ export class GolfRunner {
     this.view.setBall(b.x, y, b.z, true);
     // on the tee the ball sits on a peg
     if (b.surf === S.tee) this.view.setTee(b.x, ground + th, b.z); else this.view.setTee(null);
+  }
+  // what closes the scorecard when the player opened it (at the end of a hole any button carries on)
+  cardHint(end = this.phase === 'holeEnd') {
+    if (this.touchy) return end ? 'Tap to continue' : 'Tap to close';
+    if (this.usingPad) return end ? 'Ⓐ to continue' : 'Ⓐ or Ⓑ to close';
+    if (!end) return 'Press any key to close';
+    const K = this.bind.keys.swing || [];
+    return `${keyName(K[0] || K[1] || 'Space')} to continue`;
   }
   helpText() {
     const A = this.aim;
@@ -675,10 +685,10 @@ export class GolfRunner {
     this.phase = 'holeEnd'; this.t = 0;
     this.hud.hideBanner();
     this.cardOpen = true;
-    this.hud.card(Rd, true, this.cfg.title);
+    this.hud.card(Rd, true, this.cfg.title, this.cardHint(true));
     this.hud.mode('intro');
     this.hud.meter(null);
-    this.hud.help(this.usingPad ? 'Ⓐ continue' : this.touchy ? 'Tap to continue' : 'Space to continue');
+    this.hud.help('');
     if (this.cfg.onHole) this.cfg.onHole(Rd.idx, Rd);
   }
   afterHole() {

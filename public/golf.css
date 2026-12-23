@@ -107,13 +107,14 @@
 
 .g-card { position: absolute; inset: 0; display: none; place-items: center; background: rgba(2,6,4,0.55); pointer-events: auto; }
 .g-card.on { display: grid; }
-.g-cbox { width: min(980px, 96vw); background: linear-gradient(180deg, rgba(10,24,16,0.96), rgba(6,12,9,0.96)); border: 1px solid rgba(245,200,76,0.45); border-radius: 18px; padding: 16px clamp(10px, 2vw, 22px); box-shadow: 0 30px 80px rgba(0,0,0,0.6); overflow-x: auto; }
+.g-cbox { width: fit-content; min-width: min(420px, 96vw); max-width: min(980px, 96vw); background: linear-gradient(180deg, rgba(10,24,16,0.96), rgba(6,12,9,0.96)); border: 1px solid rgba(245,200,76,0.45); border-radius: 18px; padding: 16px clamp(10px, 2vw, 22px); box-shadow: 0 30px 80px rgba(0,0,0,0.6); overflow-x: auto; }
 .g-ctitle { font: 900 20px var(--display); letter-spacing: .04em; margin-bottom: 8px; color: var(--gold); text-transform: uppercase; }
 .g-ctab { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 13px; }
 .g-ctab th { font-size: 11px; color: #9fb0a5; font-weight: 800; padding: 4px 2px; background: rgba(255,255,255,0.05); }
 .g-ctab td { text-align: center; padding: 4px 2px; border-top: 1px solid rgba(255,255,255,0.06); }
 .g-ctab tr.par td { color: #b9c8bd; font-weight: 700; }
-.g-ctab td.nm { text-align: left; white-space: nowrap; font-weight: 800; padding-right: 8px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.g-ctab td.nm, .g-ctab th.nm { text-align: left; white-space: nowrap; font-weight: 800; padding: 4px 14px 4px 6px; min-width: 120px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.g-ctab th:not(.nm), .g-ctab td:not(.nm) { min-width: 30px; }
 .g-ctab td.sum { font-weight: 900; color: #fff; background: rgba(255,255,255,0.04); }
 .g-ctab i { display: inline-grid; place-items: center; width: 24px; height: 24px; font-style: normal; font-weight: 800; }
 .g-ctab i.birdie { border: 2px solid #ff5d5d; border-radius: 50%; color: #ff8a8a; }

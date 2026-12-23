@@ -236,7 +236,7 @@ export class GolfHud {
   }
 
   // ---------- the scorecard ----------
-  card(Rd, on, title = '') {
+  card(Rd, on, title = '', hint = 'Press any button to continue') {
     const el = this.$('.g-card');
     el.classList.toggle('on', on);
     if (!on) return;
@@ -251,8 +251,8 @@ export class GolfHud {
     };
     let html = `<div class="g-cbox"><div class="g-ctitle">${esc(title || Rd.course.name)}</div>`;
     for (const [a, b, lab] of halves) {
-      html += '<table class="g-ctab"><tr><th>Hole</th>' + holes.slice(a, b).map((h) => `<th>${h + 1}</th>`).join('') + `<th>${lab}</th>${lab === 'IN' ? '<th>TOT</th>' : ''}</tr>`;
-      html += '<tr class="par"><td>Par</td>' + pars.slice(a, b).map((p) => `<td>${p}</td>`).join('') + `<td>${pars.slice(a, b).reduce((x, y) => x + y, 0)}</td>${lab === 'IN' ? `<td>${pars.reduce((x, y) => x + y, 0)}</td>` : ''}</tr>`;
+      html += '<table class="g-ctab"><tr><th class="nm">Hole</th>' + holes.slice(a, b).map((h) => `<th>${h + 1}</th>`).join('') + `<th>${lab}</th>${lab === 'IN' ? '<th>TOT</th>' : ''}</tr>`;
+      html += '<tr class="par"><td class="nm">Par</td>' + pars.slice(a, b).map((p) => `<td>${p}</td>`).join('') + `<td>${pars.slice(a, b).reduce((x, y) => x + y, 0)}</td>${lab === 'IN' ? `<td>${pars.reduce((x, y) => x + y, 0)}</td>` : ''}</tr>`;
       for (const p of Rd.players) {
         const recs = p.card.slice(a, b);
         const sum = recs.reduce((x, r) => x + (r ? r.strokes : 0), 0);
@@ -266,7 +266,7 @@ export class GolfHud {
       const [a, c] = Rd.players;
       html += `<div class="g-cms">${ms.up === 0 ? 'All square' : `${esc((ms.up > 0 ? a : c).name)} ${Math.abs(ms.up)} UP`} · ${ms.left} to play</div>`;
     }
-    html += '<div class="g-chint">Press any button to continue</div></div>';
+    html += `<div class="g-chint">${esc(hint)}</div></div>`;
     el.innerHTML = html;
   }
 
