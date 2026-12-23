@@ -221,6 +221,7 @@ const Y = R;   // a ball resting on carpet at height 0 has its centre here
 export const HOLES = [
   {
     name: 'Garden Path', par: 2, theme: 'garden',
+    look: { felt: '#2f9e44', sky: ['#7cc4ff', '#e0f0ff'] },
     tip: 'Bank it off the corner: the ball comes off a wall at the same angle it went in.',
     build(b) {
       b.lane([[0, 0.45], [0, -3.2], [2.7, -3.2]], { w: 0.9 });
@@ -233,6 +234,7 @@ export const HOLES = [
   },
   {
     name: 'The Windmill', par: 3, theme: 'garden',
+    look: { felt: '#2c6fc0', rail: '#f6f1e6', railTop: '#c9382e', sky: ['#5fa8f0', '#d6ecff'], sunDir: [0.5, 0.8, 0.3] },
     tip: 'Time it: go when a sail has just passed the tunnel.',
     build(b) {
       const C = [0, -5.55], r = 1.0, e = edgeOf(C[0], C[1], r, 0, 0, 0.9);
@@ -245,6 +247,7 @@ export const HOLES = [
   },
   {
     name: 'Bumper Bloom', par: 3, theme: 'garden',
+    look: { felt: '#7b4cc4', rail: '#f2e8d4', railTop: '#e2b93b', sky: ['#7fb3e8', '#ffe2c4'], fog: '#f2dcc6', sunColor: '#ffd9a8', sunDir: [0.7, 0.45, -0.4], ground: '#74b84a' },
     tip: 'The flower bumpers kick the ball away: go round the big one in the middle.',
     build(b) {
       const C = [0, -3.5], r = 1.45, e = edgeOf(C[0], C[1], r, 0, 0, 0.9);
@@ -261,6 +264,7 @@ export const HOLES = [
   },
   {
     name: 'Mesa Leap', par: 3, theme: 'canyon',
+    look: { felt: '#1c8f8a' },
     tip: 'Hit it hard up the ramp to clear the river. Too soft and it is a splash: one shot penalty.',
     build(b) {
       b.lane([[0, 0.45, 0], [0, -1.1, 0], [0, -2.0, 0.18]], { w: 0.9, openEnd: true });
@@ -273,6 +277,7 @@ export const HOLES = [
   },
   {
     name: 'Canyon Loop', par: 3, theme: 'canyon',
+    look: { felt: '#2a5fae', rail: '#b8673c', railTop: '#f0b070', sky: ['#4f9ae0', '#ffe9c8'], fog: '#f4d6b0', sunColor: '#fff0d8', sunDir: [0.3, 0.85, 0.3], sun: 2.5 },
     tip: 'The arrows speed it up. Go hard enough to get round the loop, or it rolls back to you.',
     build(b) {
       b.lane([[0, 0.45, 0, 0.8], [0, -1.35, 0, 0.8], [0, -2.0, 0, 0.15], [0, -2.4, 0, 0.15]], { openEnd: true });
@@ -289,6 +294,7 @@ export const HOLES = [
   },
   {
     name: 'Volcano', par: 3, theme: 'canyon',
+    look: { felt: '#3f8a3a', rail: '#3a2a26', railTop: '#ff6a2a', skirt: '#2e2220', sky: ['#5a3a6e', '#ff8a4a'], fog: '#e88a5a', sunColor: '#ff9a5a', sunDir: [-0.85, 0.22, 0.45], sun: 1.8, ground: '#b86a48' },
     tip: 'The cup is on top of the volcano: enough to climb it, not so much that it runs off the other side.',
     build(b) {
       const C = [-1.0, -4.55], r = 1.0, e = edgeOf(C[0], C[1], r, -1.0, 0, 0.9);
@@ -301,6 +307,7 @@ export const HOLES = [
   },
   {
     name: 'Tube Run', par: 3, theme: 'neon',
+    look: { felt: '#3a33a8' },
     tip: 'Two tubes: one drops you by the cup, the other sends you back to the start. Or take the long way round.',
     build(b) {
       const C = [1.8, 0.25], r = 0.75, e = edgeOf(C[0], C[1], r, 1.8, -3, 0.8);
@@ -314,6 +321,7 @@ export const HOLES = [
   },
   {
     name: 'Slider Rush', par: 3, theme: 'neon',
+    look: { felt: '#86278c', railTop: '#ff4fd8', sky: ['#0b0418', '#3a1050'], fog: '#1c0a2a' },
     tip: 'Thread the sliding blocks, ride the arrows, and slip past the spinning gate.',
     build(b) {
       const C = [0, -6.4], r = 0.85, e = edgeOf(C[0], C[1], r, 0, 0, 1.0);
@@ -329,6 +337,7 @@ export const HOLES = [
   },
   {
     name: 'The Funnel', par: 3, theme: 'neon',
+    look: { felt: '#14707e', railTop: '#b6ff3c', sky: ['#020a10', '#0f3a48'], fog: '#08202a' },
     tip: 'Up the ramp and into the funnel: everything that gets in goes round and down.',
     build(b) {
       const C = [0, -3.75], r = 0.95, H = 0.3, e = edgeOf(C[0], C[1], r, 0, 0, 0.8);
@@ -354,7 +363,7 @@ export function buildHole(i) {
   const b = new Builder();
   const meta = def.build(b);
   const W = b.W;
-  Object.assign(W, { index: i, name: def.name, par: def.par, theme: def.theme, tip: def.tip, path: meta.path });
+  Object.assign(W, { index: i, name: def.name, par: def.par, theme: def.theme, tip: def.tip, path: meta.path, look: def.look || {} });
   W.tee = { x: meta.tee[0], z: meta.tee[1], heading: meta.tee[2] || 0 };
   W.cup = { x: meta.cup[0], z: meta.cup[1], y: 0 };
   const s = surfaceOf(W, W.cup.x, W.cup.z);

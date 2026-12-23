@@ -1,7 +1,7 @@
 // The golf side of 2K Power Play: its home screen (the same layout as the other sports), Play Now, settings, controls,
 // records and your golfer's look, the modes (career on the tours, the majors, the Apex League, challenges, practice and
 // online), and a live flyover of a hole behind the menus. main.js opens it from the sport picker and hands it the renderer.
-import { COURSES, courseById, coursePar, getHole, THEMES } from './sim/course.js';
+import { COURSES, courseById, coursePar, getHole, THEMES, lookOf } from './sim/course.js';
 import { GolfView } from './view.js';
 import { GolfRunner } from './runner.js';
 import { esc } from './hud.js';
@@ -165,7 +165,7 @@ export function createGolf(ctx) {
     const c = COURSES[prefs.course];
     $('#golfCrest').innerHTML = crestOf(c);
     $('#golfCourse').textContent = c.name;
-    $('#golfPlace').textContent = `${c.place} · ${THEMES[c.theme].label} · Par ${coursePar(c)}`;
+    $('#golfPlace').textContent = `${c.place} · ${lookOf(c).label} · Par ${coursePar(c)}`;
     const holes = HOLES_OPTS.find((h) => h[0] === prefs.holes)[1];
     $('#golfHeroSub').textContent = `${holes} · ${prefs.opp ? `with ${prefs.opp} tour pro${prefs.opp > 1 ? 's' : ''}` : 'on your own'} · ${prefs.format === 'match' && prefs.opp === 1 ? 'Match play' : 'Stroke play'} · ${prefs.diff[0].toUpperCase() + prefs.diff.slice(1)}`;
     const P = Pass.load(), lv = Pass.levelOf(P.xp);

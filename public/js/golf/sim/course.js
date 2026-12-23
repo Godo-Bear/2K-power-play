@@ -55,18 +55,30 @@ const P72b = [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 3, 4, 4, 5, 4, 3, 4, 5];
 const P71 = [4, 4, 4, 3, 5, 4, 3, 4, 4, 4, 5, 3, 4, 4, 3, 4, 4, 5];
 const P70 = [4, 4, 3, 4, 4, 5, 3, 4, 4, 4, 3, 4, 4, 5, 4, 3, 4, 4];
 export const COURSES = [
-  { id: 'pinehollow', name: 'Pine Hollow', theme: 'parkland', seed: 1201, par: P72, place: 'Carolina Sandhills', crest: '🌲' },
-  { id: 'saltmarsh', name: 'Saltmarsh Links', theme: 'links', seed: 2207, par: P71, place: 'East Lothian Coast', crest: '🌊' },
-  { id: 'coppercanyon', name: 'Copper Canyon', theme: 'desert', seed: 3313, par: P72b, place: 'Sonoran Desert', crest: '🌵' },
-  { id: 'harborcliffs', name: 'Harbor Cliffs', theme: 'coastal', seed: 4421, par: P72, place: 'Pacific Coast', crest: '⚓' },
-  { id: 'emeraldlagoon', name: 'Emerald Lagoon', theme: 'tropical', seed: 5527, par: P72b, place: 'Caribbean Isles', crest: '🌴' },
-  { id: 'glacierridge', name: 'Glacier Ridge', theme: 'mountain', seed: 6637, par: P72, place: 'Rocky Mountains', crest: '🏔' },
-  { id: 'kingsmoor', name: 'Kingsmoor Heath', theme: 'heath', seed: 7741, par: P70, place: 'Surrey Heathland', crest: '👑' },
-  { id: 'sunsetdunes', name: 'Sunset Dunes', theme: 'desert', seed: 8849, par: P71, place: 'Mojave Basin', crest: '🌅' },
-  { id: 'maplecrest', name: 'Maple Crest', theme: 'parkland', seed: 9953, par: P71, place: 'New England Hills', crest: '🍁' },
-  { id: 'coralbay', name: 'Coral Bay', theme: 'tropical', seed: 10061, par: P72, place: 'South Pacific', crest: '🐚' },
-  { id: 'thundervalley', name: 'Thunder Valley', theme: 'mountain', seed: 11173, par: P71, place: 'Alpine Valley', crest: '⚡' },
-  { id: 'highlandglen', name: 'Highland Glen', theme: 'links', seed: 12281, par: P72b, place: 'Scottish Highlands', crest: '🦌' },
+  { id: 'pinehollow', name: 'Pine Hollow', theme: 'parkland', seed: 1201, par: P72, place: 'Carolina Sandhills', crest: '🌲',
+    look: { label: 'Sandy pine woods', trees: ['pine', 'pine', 'oak', 'pine'], waste: true, bunkers: 1.3, colors: { waste: '#b39062', deep: '#7f7a4c' } } },
+  { id: 'saltmarsh', name: 'Saltmarsh Links', theme: 'links', seed: 2207, par: P71, place: 'East Lothian Coast', crest: '🌊',
+    look: { label: 'Seaside links' } },
+  { id: 'coppercanyon', name: 'Copper Canyon', theme: 'desert', seed: 3313, par: P72b, place: 'Sonoran Desert', crest: '🌵',
+    look: { label: 'Red rock canyon', trees: ['cactus', 'cactus', 'palm'], hills: 8, elev: 12, hillsFar: '#a8653f', farAmp: 260, colors: { deep: '#a5714c', waste: '#d29a6a' } } },
+  { id: 'harborcliffs', name: 'Harbor Cliffs', theme: 'coastal', seed: 4421, par: P72, place: 'Pacific Coast', crest: '⚓',
+    look: { label: 'Clifftop by the ocean', clouds: 0.35, sky: ['#5f93c4', '#dbe7ee'], fog: '#d3dee6' } },
+  { id: 'emeraldlagoon', name: 'Emerald Lagoon', theme: 'tropical', seed: 5527, par: P72b, place: 'Caribbean Isles', crest: '🌴',
+    look: { label: 'Jungle and lagoons', trees: ['broadleaf', 'broadleaf', 'palm'], treeDensity: 1.15, water: 0.85, fw: [13, 17], foliage: ['#ffffff', '#d8f0c0', '#c4e4b0', '#e8f8c8'], colors: { water: '#0f8a72' }, sky: ['#3d8acb', '#d6efe6'], fog: '#cfe8dc', hillsFar: '#3f7550' } },
+  { id: 'glacierridge', name: 'Glacier Ridge', theme: 'mountain', seed: 6637, par: P72, place: 'Rocky Mountains', crest: '🏔',
+    look: { label: 'Snowy peaks, big drops', elev: 22, farAmp: 760, sky: ['#3b84dc', '#d9ecfb'], fogFar: 4200, sunElev: 0.75, colors: { water: '#3a8fb0' } } },
+  { id: 'kingsmoor', name: 'Kingsmoor Heath', theme: 'heath', seed: 7741, par: P70, place: 'Surrey Heathland', crest: '👑',
+    look: { label: 'Heather and pines' } },
+  { id: 'sunsetdunes', name: 'Sunset Dunes', theme: 'desert', seed: 8849, par: P71, place: 'Mojave Basin', crest: '🌅',
+    look: { label: 'Rolling dunes at sunset', trees: ['palm', 'palm', 'cactus'], hills: 4, dunes: 4, sky: ['#3d4e8e', '#ffab6b'], fog: '#efae86', hillsFar: '#8f4f4a', sun: 0.9, sunColor: '#ffb27a', sunElev: 0.2, sunAz: 2.4, clouds: 0.25, colors: { deep: '#b8875e', waste: '#e8b27e', sand: '#f2cf9e' } } },
+  { id: 'maplecrest', name: 'Maple Crest', theme: 'parkland', seed: 9953, par: P71, place: 'New England Hills', crest: '🍁',
+    look: { label: 'Autumn parkland', season: 'autumn', trees: ['oak', 'oak', 'birch', 'oak', 'pine'], foliage: ['#ffffff', '#ffe2c4', '#ffd2b0', '#fff2d8'], sky: ['#6c9bcc', '#f1ddc4'], fog: '#e6d6c4', hillsFar: '#8d6a44', sunColor: '#ffd9a8', sunElev: 0.42, colors: { rough: '#5d7a2c', deep: '#6b6326', fairway: '#5a982f', fairway2: '#65a437' } } },
+  { id: 'coralbay', name: 'Coral Bay', theme: 'tropical', seed: 10061, par: P72, place: 'South Pacific', crest: '🐚',
+    look: { label: 'Island beaches', trees: ['palm', 'palm', 'palm', 'broadleaf'], treeDensity: 0.45, ocean: 0.5, waste: true, fw: [17, 22], wind: [3, 9], colors: { water: '#1fb5cf', sand: '#f3e6c0', waste: '#d2b985' }, sky: ['#2c8be8', '#e2f5ff'], sun: 1.15, clouds: 0.15 } },
+  { id: 'thundervalley', name: 'Thunder Valley', theme: 'mountain', seed: 11173, par: P71, place: 'Alpine Valley', crest: '⚡',
+    look: { label: 'Alpine valley under storm clouds', wind: [3, 11], fogNear: 260, fogFar: 2300, sky: ['#55616f', '#a7b0b9'], fog: '#a4adb5', hillsFar: '#4a5850', sun: 0.6, sunColor: '#dfe6ee', clouds: 0.85, colors: { fairway: '#3f8a2c', fairway2: '#489530', rough: '#33682a', deep: '#2b5320' } } },
+  { id: 'highlandglen', name: 'Highland Glen', theme: 'links', seed: 12281, par: P72b, place: 'Scottish Highlands', crest: '🦌',
+    look: { label: 'Misty highland moor', trees: ['pine', 'fir'], treeDensity: 0.2, hills: 5, sky: ['#7f8d9b', '#cbd2d6'], fog: '#c0c8cc', fogNear: 140, fogFar: 1400, hillsFar: '#4d5b4f', farAmp: 340, sun: 0.75, clouds: 0.7, colors: { rough: '#6f7a40', deep: '#665a40', fairway: '#6f9a3c', fairway2: '#7aa544' } } },
 ];
 export const courseById = (id) => COURSES.find((c) => c.id === id) || COURSES[0];
 export const coursePar = (c) => c.par.reduce((a, b) => a + b, 0);
@@ -85,8 +97,18 @@ export function getHole(course, n) {
   return cache.get(key);
 }
 
+// a course's own look on top of its style: the season, the time of day, the weather, its trees and water
+const LOOKS = new Map();
+export function lookOf(course) {
+  if (!LOOKS.has(course.id)) {
+    const base = THEMES[course.theme], o = course.look || {};
+    LOOKS.set(course.id, { ...base, ...o, colors: { ...base.colors, ...(o.colors || {}) } });
+  }
+  return LOOKS.get(course.id);
+}
+
 export function buildHole(course, n) {
-  const T = THEMES[course.theme];
+  const T = lookOf(course);
   const r = rng(hash32('hole', course.seed, n));
   const noise = makeNoise(hash32('ground', course.seed, n));
   const par = course.par[n];

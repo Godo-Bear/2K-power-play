@@ -295,11 +295,16 @@ function paint(geo, c) {
 function prep(geo) { const g = geo.index ? geo.toNonIndexed() : geo; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); return g; }
 const TREE_BUILT = new Map();
 // each tree type: one merged geometry, 1 m tall foliage colours as vertex colours (tinted per tree), trunk in bark colour
-function treeGeometry(type) {
-  if (TREE_BUILT.has(type)) return TREE_BUILT.get(type);
+// season 'autumn': the leafy trees turn orange, red and gold (the pines and firs stay green)
+const AUTUMN = ['#c8541e', '#e07a1f', '#e9a227', '#b8321f', '#d9b23a', '#a8461c', '#e8c23c'];
+function treeGeometry(type, season = null) {
+  const key = season ? `${type}:${season}` : type;
+  if (TREE_BUILT.has(key)) return TREE_BUILT.get(key);
   const parts = [];
   const bark = col('#5b4636'), barkLight = col('#e8e4dc');
-  const leaf = (h) => col(h);
+  const turn = season === 'autumn' && (type === 'oak' || type === 'broadleaf' || type === 'birch');
+  const ar = rng(hash32('autumn', type));
+  const leaf = (h) => (turn ? col(AUTUMN[Math.floor(ar() * AUTUMN.length)]) : col(h));
   const add = (g, c, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, ry = 0) => { g.scale(sx, sy, sz); g.rotateY(ry); g.translate(x, y, z); parts.push(paint(prep(g), c)); };
   const rr = rng(hash32('tree', type));
   switch (type) {
@@ -413,9 +418,9 @@ function buildTrees(H, T, lite) {
   }
   const group = new THREE.Group();
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
-  const tints = (FOLIAGE[H.theme] || FOLIAGE.parkland).map(col);
+  const tints = (T.foliage || FOLIAGE[H.theme] || FOLIAGE.parkland).map(col);
   for (const [type, list] of byType) {
-    const tg = treeGeometry(type);
+    const tg = treeGeometry(type, T.season);
     const mesh = new THREE.InstancedMesh(tg.geo, treeMaterial(), list.length);
     list.forEach((t, i) => {
       const hs = t.h ? t.h / tg.h : 0.85 + t.tint * 0.4;
@@ -440,22 +445,24 @@ function buildTrees(H, T, lite) {
 
 // ---------- Sky and the land far away ----------
 function skyDome(T) {
-  const U = { cTop: { value: col(T.sky[0]) }, cHor: { value: col(T.sky[1]) }, sunDir: { value: new THREE.Vector3(0.4, 0.55, -0.6).normalize() }, uTime: { value: 0 } };
+  const U = { cTop: { value: col(T.sky[0]) }, cHor: { value: col(T.sky[1]) }, sunDir: { value: new THREE.Vector3(0.4, 0.55, -0.6).normalize() }, uTime: { value: 0 }, uCloud: { value: T.clouds || 0 }, uSun: { value: col(T.sunColor || '#fff0d0') } };
   const m = new THREE.ShaderMaterial({
     uniforms: U, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vD; void main() { vD = normalize(position); vec4 p = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w * 0.99999; }',
-    fragmentShader: `varying vec3 vD; uniform vec3 cTop, cHor, sunDir; uniform float uTime;
+    fragmentShader: `varying vec3 vD; uniform vec3 cTop, cHor, sunDir, uSun; uniform float uTime, uCloud;
       ${NOISE_GLSL}
       void main() {
         float y = max(vD.y, 0.0);
         vec3 c = mix(cHor, cTop, pow(y, 0.55));
         float s = max(dot(normalize(vD), sunDir), 0.0);
-        c += vec3(1.0, 0.92, 0.75) * (pow(s, 600.0) * 2.0 + pow(s, 12.0) * 0.18);
+        c += uSun * (pow(s, 600.0) * 2.0 + pow(s, 12.0) * 0.18) * (1.0 - uCloud * 0.85);
         // soft clouds drifting overhead
         vec2 cp = vD.xz / (vD.y + 0.12) * 1.6 + vec2(uTime * 0.004, uTime * 0.0015);
         float cl = gNoise(cp) * 0.6 + gNoise(cp * 2.3) * 0.3 + gNoise(cp * 5.1) * 0.1;
-        cl = smoothstep(0.52, 0.85, cl) * smoothstep(0.02, 0.25, vD.y);
-        c = mix(c, vec3(1.0, 1.0, 1.0) * (0.92 + 0.08 * s), cl * 0.85);
+        // more cloud, and greyer, on a stormy or misty day
+        cl = smoothstep(0.52 - uCloud * 0.42, 0.85 - uCloud * 0.2, cl) * smoothstep(0.02, 0.25, vD.y);
+        vec3 cc = mix(vec3(1.0) * (0.92 + 0.08 * s), vec3(0.6, 0.63, 0.67), uCloud);
+        c = mix(c, cc, cl * (0.85 + 0.12 * uCloud));
         if (vD.y < 0.0) c = cHor;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
@@ -472,7 +479,7 @@ function skyDome(T) {
 function farLand(H, T) {
   const r = makeNoise(hash32('far', H.course.seed));
   const kind = H.theme;
-  const amp = { mountain: 520, desert: 160, parkland: 90, heath: 70, links: 40, coastal: 120, tropical: 140 }[kind] || 90;
+  const amp = T.farAmp || { mountain: 520, desert: 160, parkland: 90, heath: 70, links: 40, coastal: 120, tropical: 140 }[kind] || 90;
   const segA = 160, segR = 7;
   const pos = [], cols = [], idx = [];
   const cx = (H.bounds.minX + H.bounds.maxX) / 2, cz = (H.bounds.minZ + H.bounds.maxZ) / 2;
@@ -766,7 +773,7 @@ export class GolfView {
   // Build everything for a hole: o = { pin, wind, gallery (number of spectators), flagColor }
   loadHole(H, o = {}) {
     this.unloadHole();
-    const T = THEMES[H.theme];
+    const T = H.T || THEMES[H.theme];
     this.H = H; this.T = T;
     const g = new THREE.Group();
     this.holeGroup = g;
@@ -774,11 +781,15 @@ export class GolfView {
     // the sky, its light and haze
     this.sky = skyDome(T);
     this.scene.add(this.sky);
-    this.scene.fog = new THREE.Fog(col(T.fog), 420, 3400);
+    this.scene.fog = new THREE.Fog(col(T.fog), T.fogNear || 420, T.fogFar || 3400);
     this.scene.background = col(T.sky[1]);
     this.hemi.color.set(T.sky[0]).lerp(col('#ffffff'), 0.45);
     this.hemi.groundColor.set(T.colors.rough).multiplyScalar(0.6);
     this.sun.intensity = 2.5 * (T.sun || 1);
+    this.sun.color.set(T.sunColor || '#fff1dc');
+    // the sun's height and bearing: low and long-shadowed at sunset, high on a clear mountain day
+    const se = T.sunElev ?? 0.717, sa = T.sunAz ?? 0.686;
+    this.sunDir.set(Math.sin(sa) * Math.cos(se), Math.sin(se), -Math.cos(sa) * Math.cos(se));
     this.sky.material.uniforms.sunDir.value.copy(this.sunDir);
     // the ground
     const tex = splatTextures(H.grid, 1), gtex = splatTextures(H.ggrid, 1);

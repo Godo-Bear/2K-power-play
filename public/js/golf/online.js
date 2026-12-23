@@ -2,7 +2,7 @@
 // room maker picks the course, the holes, the wind and the green speed. The round itself runs on the server
 // (src/sim/golf-server.js): each player swings on their own screen, the server plays the shot and everyone watches it.
 import { Room, makeCode } from '../net.js';
-import { COURSES, coursePar, THEMES } from './sim/course.js';
+import { COURSES, coursePar, THEMES, lookOf } from './sim/course.js';
 import { ONLINE_ATTR, SKINS, HAIRS, SHIRTS, PANTS, flagOf } from './golfers.js';
 import { esc } from './hud.js';
 import { sfx } from '../audio.js';
@@ -148,7 +148,7 @@ function lobby(A, note = '') {
   A.page(`Online room ${st.code}`, `
     <p class="hint">${host ? `Share the code <b style="color:#3dff7a;letter-spacing:.2em;font-size:18px">${esc(st.code)}</b> with your friends. They open Golf, then Online, and join with it.` : 'Waiting for the room maker to tee off.'}</p>
     <div class="g-qc" style="margin:10px 0">${host ? '<button type="button" class="soc-arrow" data-course="-1" aria-label="Previous course">‹</button>' : ''}
-      <div style="text-align:center">${crestOf(c)}<div style="font-weight:800;font-size:20px">${esc(c.name)}</div><div class="hint">${esc(THEMES[c.theme].label)} · par ${coursePar(c)} · ${esc(c.place || '')}</div></div>
+      <div style="text-align:center">${crestOf(c)}<div style="font-weight:800;font-size:20px">${esc(c.name)}</div><div class="hint">${esc(lookOf(c).label)} · par ${coursePar(c)} · ${esc(c.place || '')}</div></div>
       ${host ? '<button type="button" class="soc-arrow" data-course="1" aria-label="Next course">›</button>' : ''}</div>
     <div class="soc-cols">
       <div><h3>Golfers</h3><table class="soc-table">${rows.map(([slot, name, lk]) => `<tr class="${slot === st.slot ? 'me' : ''}"><td style="width:30px">${flagOf(lk.country) || ''}</td><td>${esc(name)}${slot === 0 ? ' (room maker)' : ''}</td></tr>`).join('')}</table>

@@ -212,7 +212,8 @@ export class PuttView {
   // ---------- a hole ----------
   loadHole(W) {
     this.unload();
-    const T = THEMES[W.theme];
+    // the theme, with this hole's own carpet, rails and light on top, so no two holes look alike
+    const T = { ...THEMES[W.theme], ...(W.look || {}) };
     this.W = W; this.T = T;
     const g = new THREE.Group();
     this.group = g;
@@ -227,10 +228,10 @@ export class PuttView {
     this.hemi.color.set(T.sky[0]).lerp(col('#ffffff'), night ? 0.2 : 0.55);
     this.hemi.groundColor.set(T.ground).multiplyScalar(night ? 0.4 : 0.7);
     this.hemi.intensity = T.hemi;
-    this.sun.color.set(W.theme === 'canyon' ? '#ffc890' : night ? '#9aa8ff' : '#fff3e0');
+    this.sun.color.set(T.sunColor || (W.theme === 'canyon' ? '#ffc890' : night ? '#9aa8ff' : '#fff3e0'));
     this.sun.intensity = T.sun;
     const B = W.bounds, cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2, span = Math.max(B.maxX - B.minX, B.maxZ - B.minZ) / 2 + 2.5;
-    const sunDir = W.theme === 'canyon' ? V(-0.75, 0.42, 0.5) : V(-0.45, 0.85, 0.35);
+    const sunDir = T.sunDir ? V(...T.sunDir).normalize() : W.theme === 'canyon' ? V(-0.75, 0.42, 0.5) : V(-0.45, 0.85, 0.35);
     this.sun.position.set(cx + sunDir.x * 20, sunDir.y * 20, cz + sunDir.z * 20);
     this.sun.target.position.set(cx, 0, cz);
     const sc = this.sun.shadow.camera;
@@ -241,7 +242,7 @@ export class PuttView {
     const gs = new THREE.Shape([[-120, -120], [120, -120], [120, 120], [-120, 120]].map(([x, z]) => new THREE.Vector2(cx + x, -(cz + z))));
     for (const pit of W.pits) gs.holes.push(new THREE.Path(pit.map(([x, z]) => new THREE.Vector2(x, -z)).reverse()));
     const gg = new THREE.ShapeGeometry(gs, 1).rotateX(-Math.PI / 2);
-    const gtex = night ? gridTex() : noiseTex(`ground${W.theme}`, T.ground, 60, 5000);
+    const gtex = night ? gridTex() : noiseTex(`ground${T.ground}`, T.ground, 60, 5000);
     gtex.repeat.set(night ? 1 : 0.5, night ? 1 : 0.5);
     const groundM = M(new THREE.MeshStandardMaterial({ color: night ? 0xffffff : 0xffffff, map: gtex, roughness: 0.95, emissive: night ? 0x3b2a9a : 0, emissiveMap: night ? gtex : null, emissiveIntensity: night ? 0.45 : 0 }));
     const gpos = gg.attributes.position, guv = gg.attributes.uv;

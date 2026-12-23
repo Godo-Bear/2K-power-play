@@ -5,7 +5,7 @@ import { getHole, S, YD } from './course.js';
 import { simulate, waterDrop, R } from './ball.js';
 import { clubById, swing, putt } from './clubs.js';
 import { hash32, rng, clamp } from './rng.js';
-import { THEMES } from './course.js';
+import { THEMES, lookOf } from './course.js';
 
 export const TAP_IN = 0.45;                      // putts this close are knocked in
 export const MAX_OVER = 5;                       // pick up at par + 5
@@ -36,7 +36,7 @@ export class Round {
 
   // the wind on each hole: a steady breeze for the day with a hole-by-hole shift
   windFor(n) {
-    const T = THEMES[this.course.theme];
+    const T = lookOf(this.course);
     const r = rng(hash32('wind', this.seed, this.course.id, n));
     const day = rng(hash32('windday', this.seed, this.course.id));
     const base = (T.wind[0] + day() * (T.wind[1] - T.wind[0])) * this.windScale;
