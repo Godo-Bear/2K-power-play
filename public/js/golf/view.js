@@ -169,7 +169,9 @@ function terrainMaterial(H, T, tex, gtex) {
     cFringe: { value: col(C.fringe) }, cRough: { value: col(C.rough) }, cDeep: { value: col(C.deep) }, cSand: { value: col(C.sand) },
     cWaste: { value: col(C.waste) }, cOut: { value: col(T.outer || C.deep) }, cRock: { value: col(T.rock || '#8a8378') }, cSnow: { value: col('#f2f5f8') },
     stripeDir: { value: new THREE.Vector2(dirX, dirZ) }, greenDir: { value: new THREE.Vector2(Math.sin(G.heading), -Math.cos(G.heading)) }, greenC: { value: new THREE.Vector2(G.x, G.z) },
-    snowLine: { value: H.theme === 'mountain' ? 180 : 9999 }, heather: { value: T.heather ? 1 : 0 },
+    snowLine: { value: T.snowLine ?? (H.theme === 'mountain' ? 180 : 9999) }, heather: { value: T.heather ? 1 : 0 },
+    // the heather's bloom (a course can have it in full flower), and patches of old snow off the fairways
+    cHeather: { value: T.heatherCol ? col(T.heatherCol) : new THREE.Color(0.15, 0.075, 0.13) }, snowy: { value: T.snowy || 0 },
   };
   void B;
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, envMapIntensity: 0.25 });
@@ -181,8 +183,8 @@ function terrainMaterial(H, T, tex, gtex) {
     sh.fragmentShader = sh.fragmentShader
       .replace('void main() {', `varying vec3 vWPos; varying vec3 vWNorm;
         uniform sampler2D tA, tB, gA, gB; uniform vec4 bMain, bGreen;
-        uniform vec3 cFair, cFair2, cGreen, cGreen2, cFringe, cRough, cDeep, cSand, cWaste, cOut, cRock, cSnow;
-        uniform vec2 stripeDir, greenDir, greenC; uniform float snowLine, heather;
+        uniform vec3 cFair, cFair2, cGreen, cGreen2, cFringe, cRough, cDeep, cSand, cWaste, cOut, cRock, cSnow, cHeather;
+        uniform vec2 stripeDir, greenDir, greenC; uniform float snowLine, heather, snowy;
         float gRough = 0.92;
         ${NOISE_GLSL}
         void main() {`)
@@ -205,15 +207,21 @@ function terrainMaterial(H, T, tex, gtex) {
           vec3 rgh = cRough * (0.8 + 0.22 * n1 + 0.12 * n3);
           vec3 dp = cDeep * (0.74 + 0.3 * n1 + 0.16 * n3);
           // heather: dark olive-brown scrub with patches of muted purple bloom
-          if (heather > 0.5) dp = mix(dp, vec3(0.15, 0.075, 0.13) * (0.85 + 0.3 * n3), 0.6 * smoothstep(0.4, 0.75, n2));
+          if (heather > 0.5) dp = mix(dp, cHeather * (0.85 + 0.3 * n3), 0.6 * smoothstep(0.4, 0.75, n2));
           vec3 wst = cWaste * (0.82 + 0.16 * n3 + 0.1 * n1);
           float ws = a.r + a.g + a.b + a.a + b.r + b.g + b.b + 1e-4;
           vec3 c = (fair * a.r + grn * a.g + frg * a.b + snd * a.a + rgh * b.r + dp * b.g + wst * b.b) / ws;
           gRough = (0.86 * a.r + 0.7 * a.g + 0.8 * a.b + 0.98 * a.a + 0.95 * b.r + 0.97 * b.g + 0.95 * b.b) / ws;
           c *= 1.0 - 0.3 * b.a;                                         // dark wet bank by the water
           vec3 outer = mix(cDeep, cOut, 0.35 + 0.5 * n4) * (0.78 + 0.22 * n1 + 0.1 * n3);
-          if (heather > 0.5) outer = mix(outer, vec3(0.15, 0.075, 0.13) * (0.85 + 0.3 * n2), 0.5 * smoothstep(0.45, 0.8, n1));
+          if (heather > 0.5) outer = mix(outer, cHeather * (0.85 + 0.3 * n2), 0.5 * smoothstep(0.45, 0.8, n1));
           c = mix(outer, c, inside);
+          // old snow lying in the deep rough and the land beyond, never on the fairways, greens or bunkers
+          if (snowy > 0.0) {
+            float lie = (b.g / ws) * inside + (1.0 - inside);
+            float sp = smoothstep(0.52, 0.6, n4 * 0.55 + n1 * 0.4 + n2 * 0.05) * snowy * lie * smoothstep(0.5, 0.78, vWNorm.y);
+            c = mix(c, cSnow * (0.93 + 0.07 * n2), sp);
+          }
           float steep = smoothstep(0.84, 0.6, vWNorm.y) * (1.0 - a.g) * (1.0 - a.a) * (1.0 - a.r);
           c = mix(c, cRock * (0.75 + 0.35 * n2), steep);
           c = mix(c, cSnow, smoothstep(snowLine, snowLine + 60.0, vWPos.y + 30.0 * n1) * smoothstep(0.45, 0.7, vWNorm.y));
@@ -295,16 +303,20 @@ function paint(geo, c) {
 function prep(geo) { const g = geo.index ? geo.toNonIndexed() : geo; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); return g; }
 const TREE_BUILT = new Map();
 // each tree type: one merged geometry, 1 m tall foliage colours as vertex colours (tinted per tree), trunk in bark colour
-// season 'autumn': the leafy trees turn orange, red and gold (the pines and firs stay green)
-const AUTUMN = ['#c8541e', '#e07a1f', '#e9a227', '#b8321f', '#d9b23a', '#a8461c', '#e8c23c'];
+// season 'autumn': the leafy trees turn orange, red and gold; 'spring': they flower pink and white among fresh green
+// (the pines and firs stay green either way)
+const SEASON = {
+  autumn: ['#c8541e', '#e07a1f', '#e9a227', '#b8321f', '#d9b23a', '#a8461c', '#e8c23c'],
+  spring: ['#f2a7c3', '#fbe9f0', '#e889ad', '#7fb04a', '#f6c4d6', '#8cbf55', '#ffffff'],
+};
 function treeGeometry(type, season = null) {
   const key = season ? `${type}:${season}` : type;
   if (TREE_BUILT.has(key)) return TREE_BUILT.get(key);
   const parts = [];
   const bark = col('#5b4636'), barkLight = col('#e8e4dc');
-  const turn = season === 'autumn' && (type === 'oak' || type === 'broadleaf' || type === 'birch');
-  const ar = rng(hash32('autumn', type));
-  const leaf = (h) => (turn ? col(AUTUMN[Math.floor(ar() * AUTUMN.length)]) : col(h));
+  const pal = SEASON[season] && (type === 'oak' || type === 'broadleaf' || type === 'birch') ? SEASON[season] : null;
+  const ar = rng(hash32(season || 'leaf', type));
+  const leaf = (h) => (pal ? col(pal[Math.floor(ar() * pal.length)]) : col(h));
   const add = (g, c, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, ry = 0) => { g.scale(sx, sy, sz); g.rotateY(ry); g.translate(x, y, z); parts.push(paint(prep(g), c)); };
   const rr = rng(hash32('tree', type));
   switch (type) {
