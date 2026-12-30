@@ -277,7 +277,8 @@ export class GolfRunner {
     const H = this.Rd.H;
     this.phase = 'intro'; this.t = 0;
     this.introDur = this.cfg.shortIntro ? 2.2 : 3 + Math.min(3.2, H.length / 160);
-    this.hud.banner(`Hole ${this.Rd.holeNo + 1}`, `Par ${H.par} · ${Math.round(H.length * YD)} yds · ${this.cfg.course.name}`, 'hole', this.introDur - 0.4);
+    if (H.tip && !this.cfg.shortIntro) this.introDur += 1;
+    this.hud.banner(H.name ? `Hole ${this.Rd.holeNo + 1} · ${H.name}` : `Hole ${this.Rd.holeNo + 1}`, `Par ${H.par} · ${Math.round(H.length * YD)} yds · ${this.cfg.course.name}`, 'hole', this.introDur - 0.4, H.tip || '');
     this.hud.help(this.usingPad ? 'Ⓐ skip' : this.touchy ? 'Tap to skip' : 'Space to skip');
     this.view.flagVisible(true);
     for (const G of this.golfers) showGolfer(G, false);

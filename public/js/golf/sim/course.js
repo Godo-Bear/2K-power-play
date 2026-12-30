@@ -54,30 +54,44 @@ const P72 = [4, 5, 4, 3, 4, 4, 3, 4, 5, 4, 4, 3, 5, 4, 4, 3, 4, 5];
 const P72b = [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 3, 4, 4, 5, 4, 3, 4, 5];
 const P71 = [4, 4, 4, 3, 5, 4, 3, 4, 4, 4, 5, 3, 4, 4, 3, 4, 4, 5];
 const P70 = [4, 4, 3, 4, 4, 5, 3, 4, 4, 4, 3, 4, 4, 5, 4, 3, 4, 4];
+// a course that opens with a par 3 or 5 swaps it with its first hole of that par, so the course's par stays the same
+const opener = (pars, p) => { const a = pars.slice(), i = a.indexOf(p); if (i > 0) [a[0], a[i]] = [a[i], a[0]]; return a; };
 export const COURSES = [
-  { id: 'pinehollow', name: 'Pine Hollow', theme: 'parkland', seed: 1201, par: P72, place: 'Carolina Sandhills', crest: '🌲',
+  { id: 'pinehollow', name: 'Pine Hollow', theme: 'parkland', seed: 1201, par: opener(P72, 4), place: 'Carolina Sandhills', crest: '🌲',
+    open: { name: 'The Corner', tip: 'Bends hard right through the pines: lay up to the corner, or cut it over the trees.', len: [300, 325], bends: [[0.5, 0.75]], fw: 0.85, trees: 1.3 },
     look: { label: 'Spring blossom in sandy pine woods', season: 'spring', trees: ['pine', 'oak', 'pine', 'oak'], waste: true, bunkers: 1.3, sky: ['#4f95e0', '#dcecfa'], sunElev: 0.8, colors: { waste: '#b39062', deep: '#7f7a4c', fairway: '#58a636', fairway2: '#63b23d' } } },
-  { id: 'saltmarsh', name: 'Saltmarsh Links', theme: 'links', seed: 2207, par: P71, place: 'East Lothian Coast', crest: '🌊',
+  { id: 'saltmarsh', name: 'Saltmarsh Links', theme: 'links', seed: 2207, par: opener(P71, 5), place: 'East Lothian Coast', crest: '🌊',
+    open: { name: 'Seawall', tip: 'A long par 5 along the sea. The creek crosses about 300 metres out.', len: [505, 540], bends: [], fw: 1.15, water: [{ type: 'ocean', side: -1 }, { type: 'creek', f: 0.58, w: 6 }] },
     look: { label: 'Salt marsh and sea', ocean: 0.45, creek: 0.55, gorse: 0.35, sky: ['#5f9bd6', '#e1ecf4'], clouds: 0.45, fog: '#d9e4ec', colors: { rough: '#5c8043', deep: '#667e44', fairway: '#8cb352', fairway2: '#91b857', water: '#2f6f86' } } },
-  { id: 'coppercanyon', name: 'Copper Canyon', theme: 'desert', seed: 3313, par: P72b, place: 'Sonoran Desert', crest: '🌵',
+  { id: 'coppercanyon', name: 'Copper Canyon', theme: 'desert', seed: 3313, par: opener(P72b, 4), place: 'Sonoran Desert', crest: '🌵',
+    open: { name: 'Cliff Top', tip: 'The tee is 30 metres above the fairway. Carry the desert wash.', len: [340, 370], bends: [], drop: -30, fwStart: 0.5, cross: [0.06, 0.46, 'waste'], dropAt: 0.42 },
     look: { label: 'Red rock canyon', trees: ['cactus', 'cactus', 'palm'], hills: 8, elev: 12, hillsFar: '#9a4a2a', farAmp: 300, sky: ['#2c6bd0', '#d4e3f2'], fog: '#e8d2c0', clouds: 0.1, sun: 1.15, colors: { deep: '#9c4f2e', waste: '#c4703f', sand: '#e3ac7c', rough: '#6b7f33' } } },
-  { id: 'harborcliffs', name: 'Harbor Cliffs', theme: 'coastal', seed: 4421, par: P72, place: 'Pacific Coast', crest: '⚓',
+  { id: 'harborcliffs', name: 'Harbor Cliffs', theme: 'coastal', seed: 4421, par: opener(P72, 3), place: 'Pacific Coast', crest: '⚓',
+    open: { name: 'The Inlet', tip: 'All carry over the sea inlet to a green on the cliff.', len: [165, 190], drop: 4, water: [{ type: 'band', f0: 0.1, toGreen: 24, d0: -50, d1: 50 }] },
     look: { label: 'Ocean cliffs in golden light', ocean: 0.7, treeDensity: 0.75, sky: ['#5b82bd', '#ffd6a0'], fog: '#f0d4b4', sunColor: '#ffc788', sunElev: 0.3, sunAz: -1.1, sun: 1.05, clouds: 0.2, colors: { water: '#184f7a', fairway: '#55a03a', fairway2: '#60ab41', rough: '#4f8a32', deep: '#5d7a35' } } },
-  { id: 'emeraldlagoon', name: 'Emerald Lagoon', theme: 'tropical', seed: 5527, par: P72b, place: 'Caribbean Isles', crest: '🌴',
+  { id: 'emeraldlagoon', name: 'Emerald Lagoon', theme: 'tropical', seed: 5527, par: opener(P72b, 4), place: 'Caribbean Isles', crest: '🌴',
+    open: { name: 'Lagoon Drive', tip: 'Drive over the lagoon: about 160 metres to carry it.', len: [360, 390], bends: [], fwStart: 0.46, water: [{ type: 'band', f0: 0.07, f1: 0.42, d0: -45, d1: 45 }] },
     look: { label: 'Misty jungle and lagoons', trees: ['broadleaf', 'broadleaf', 'palm'], treeDensity: 1.6, water: 0.85, fw: [13, 17], foliage: ['#ffffff', '#d8f0c0', '#c4e4b0', '#e8f8c8'], colors: { water: '#0f8a72', rough: '#2f7a22', deep: '#27631c' }, sky: ['#4f8fb8', '#d2e6dc'], fog: '#c9dfd2', fogNear: 240, fogFar: 2200, clouds: 0.45, hillsFar: '#2f6a48', farAmp: 420 } },
-  { id: 'glacierridge', name: 'Glacier Ridge', theme: 'mountain', seed: 6637, par: P72, place: 'Rocky Mountains', crest: '🏔',
+  { id: 'glacierridge', name: 'Glacier Ridge', theme: 'mountain', seed: 6637, par: opener(P72, 5), place: 'Rocky Mountains', crest: '🏔',
+    open: { name: 'The Plunge', tip: 'From the top of the ridge, 40 metres down. The ball flies a long way.', len: [520, 560], drop: -42, dropAt: 0.55, bends: [[0.42, -0.3], [0.74, 0.3]], water: [{ type: 'creek', f: 0.66, w: 6 }] },
     look: { label: 'Snow patches and glacier lakes', elev: 22, farAmp: 760, snowy: 0.6, sky: ['#2f7ce0', '#e2f0fc'], fog: '#dbe8f4', fogFar: 4200, sunElev: 0.75, sunColor: '#f2f6ff', colors: { water: '#5fb3c9', rough: '#46803a', deep: '#3d6b35' } } },
-  { id: 'kingsmoor', name: 'Kingsmoor Heath', theme: 'heath', seed: 7741, par: P70, place: 'Surrey Heathland', crest: '👑',
+  { id: 'kingsmoor', name: 'Kingsmoor Heath', theme: 'heath', seed: 7741, par: opener(P70, 5), place: 'Surrey Heathland', crest: '👑',
+    open: { name: 'Heather Band', tip: 'A band of heather crosses the fairway about 250 metres out: stop short or carry it.', len: [520, 545], bends: [[0.4, -0.25], [0.72, 0.3]], cross: [0.47, 0.56, 'deep'] },
     look: { label: 'Heather in bloom', trees: ['birch', 'birch', 'pine'], heatherCol: '#7a4677', sky: ['#7aa8d6', '#e6ecf2'], sunColor: '#fff4e2', colors: { rough: '#62783a' } } },
-  { id: 'sunsetdunes', name: 'Sunset Dunes', theme: 'desert', seed: 8849, par: P71, place: 'Mojave Basin', crest: '🌅',
+  { id: 'sunsetdunes', name: 'Sunset Dunes', theme: 'desert', seed: 8849, par: opener(P71, 4), place: 'Mojave Basin', crest: '🌅',
+    open: { name: 'Temptation', tip: 'A short par 4 you can drive, if you dare the bunkers round the green.', len: [262, 285], bends: [[0.55, 0.3]], gb: 5, water: [{ type: 'pond', side: -1 }] },
     look: { label: 'Rolling dunes at sunset', trees: ['palm', 'palm', 'cactus'], hills: 4, dunes: 4, sky: ['#3d4e8e', '#ffab6b'], fog: '#efae86', hillsFar: '#8f4f4a', sun: 0.9, sunColor: '#ffb27a', sunElev: 0.2, sunAz: 2.4, clouds: 0.25, colors: { deep: '#b8875e', waste: '#e8b27e', sand: '#f2cf9e' } } },
-  { id: 'maplecrest', name: 'Maple Crest', theme: 'parkland', seed: 9953, par: P71, place: 'New England Hills', crest: '🍁',
+  { id: 'maplecrest', name: 'Maple Crest', theme: 'parkland', seed: 9953, par: opener(P71, 4), place: 'New England Hills', crest: '🍁',
+    open: { name: 'The Avenue', tip: 'Uphill through a narrow avenue of maples. Keep it straight.', len: [345, 370], bends: [], drop: 16, fw: 0.72, trees: 1.6, chute: true },
     look: { label: 'Autumn parkland', season: 'autumn', trees: ['oak', 'oak', 'birch', 'oak', 'pine'], foliage: ['#ffffff', '#ffe2c4', '#ffd2b0', '#fff2d8'], sky: ['#6c9bcc', '#f1ddc4'], fog: '#e6d6c4', hillsFar: '#8d6a44', sunColor: '#ffd9a8', sunElev: 0.42, colors: { rough: '#5d7a2c', deep: '#6b6326', fairway: '#5a982f', fairway2: '#65a437' } } },
-  { id: 'coralbay', name: 'Coral Bay', theme: 'tropical', seed: 10061, par: P72, place: 'South Pacific', crest: '🐚',
+  { id: 'coralbay', name: 'Coral Bay', theme: 'tropical', seed: 10061, par: opener(P72, 4), place: 'South Pacific', crest: '🐚',
+    open: { name: 'Bay Corner', tip: 'Bends left round the bay. The more ocean you cut off, the shorter it plays.', len: [360, 390], bends: [[0.5, -0.6]], water: [{ type: 'ocean', side: -1 }] },
     look: { label: 'Island beaches', trees: ['palm', 'palm', 'palm', 'broadleaf'], treeDensity: 0.45, ocean: 0.5, waste: true, fw: [17, 22], wind: [3, 9], colors: { water: '#1fb5cf', sand: '#f3e6c0', waste: '#d2b985' }, sky: ['#2c8be8', '#e2f5ff'], sun: 1.15, clouds: 0.15 } },
-  { id: 'thundervalley', name: 'Thunder Valley', theme: 'mountain', seed: 11173, par: P71, place: 'Alpine Valley', crest: '⚡',
+  { id: 'thundervalley', name: 'Thunder Valley', theme: 'mountain', seed: 11173, par: opener(P71, 3), place: 'Alpine Valley', crest: '⚡',
+    open: { name: 'The Ravine', tip: 'A long par 3 over the ravine and its river. Take enough club.', len: [195, 215], drop: 5, dip: [0.16, 0.84, 20], water: [{ type: 'band', f0: 0.43, f1: 0.55, d0: -90, d1: 90 }] },
     look: { label: 'Alpine valley under storm clouds', wind: [3, 11], fogNear: 260, fogFar: 2300, sky: ['#55616f', '#a7b0b9'], fog: '#a4adb5', hillsFar: '#4a5850', sun: 0.6, sunColor: '#dfe6ee', clouds: 0.85, colors: { fairway: '#3f8a2c', fairway2: '#489530', rough: '#33682a', deep: '#2b5320' } } },
-  { id: 'highlandglen', name: 'Highland Glen', theme: 'links', seed: 12281, par: P72b, place: 'Scottish Highlands', crest: '🦌',
+  { id: 'highlandglen', name: 'Highland Glen', theme: 'links', seed: 12281, par: opener(P72b, 3), place: 'Scottish Highlands', crest: '🦌',
+    open: { name: 'Hilltop', tip: 'From the hilltop down to a green among the gorse. It plays a club shorter.', len: [150, 172], drop: -22, dropAt: 0.75, water: [{ type: 'pond', side: 1 }] },
     look: { label: 'Misty highland moor', trees: ['pine', 'fir'], treeDensity: 0.2, hills: 5, sky: ['#7f8d9b', '#cbd2d6'], fog: '#c0c8cc', fogNear: 140, fogFar: 1400, hillsFar: '#4d5b4f', farAmp: 340, sun: 0.75, clouds: 0.7, colors: { rough: '#6f7a40', deep: '#665a40', fairway: '#6f9a3c', fairway2: '#7aa544' } } },
 ];
 export const courseById = (id) => COURSES.find((c) => c.id === id) || COURSES[0];
@@ -113,9 +127,13 @@ export function buildHole(course, n) {
   const noise = makeNoise(hash32('ground', course.seed, n));
   const par = course.par[n];
   const H = { course, n, par, theme: course.theme, T };
+  // each course opens with a hole of its own: a set length and shape, and its own test off the first tee
+  const O = n === 0 && course.open ? course.open : null;
+  if (O) { H.name = O.name; H.tip = O.tip; }
 
   // ----- The line of play: a tee, up to two bends, the green -----
-  const L = par === 3 ? r.range(128, 196) : par === 4 ? r.range(318, 418) : r.range(458, 532);
+  let L = par === 3 ? r.range(128, 196) : par === 4 ? r.range(318, 418) : r.range(458, 532);
+  if (O && O.len) L = O.len[0] + r() * (O.len[1] - O.len[0]);
   let heading = r.range(-0.1, 0.1);
   const cps = [{ x: 0, z: 0 }];
   const adv = (p, hd, d) => ({ x: p.x + Math.sin(hd) * d, z: p.z - Math.cos(hd) * d });
@@ -127,6 +145,7 @@ export function buildHole(course, n) {
     else if (k < 0.85) { const s1 = r.sign(); bends = [[r.range(0.4, 0.48), s1 * r.range(0.18, 0.36)], [r.range(0.7, 0.8), (r() < 0.65 ? -s1 : s1) * r.range(0.16, 0.32)]]; }
   }
   if (par === 3) heading += r.range(-0.12, 0.12);
+  if (O && O.bends) bends = O.bends.map(([f, t]) => [f, t]);
   let pos = cps[0], done = 0;
   for (const [f, turn] of bends) { pos = adv(pos, heading, f * L - done); cps.push(pos); heading += turn; done = f * L; }
   cps.push(adv(pos, heading, L - done));
@@ -216,9 +235,12 @@ export function buildHole(course, n) {
   };
 
   // ----- Widths -----
-  const fwBase = r.range(T.fw[0], T.fw[1]) * (par === 3 ? 0.8 : 1);
+  const fwBase = r.range(T.fw[0], T.fw[1]) * (par === 3 ? 0.8 : 1) * ((O && O.fw) || 1);
   const roughW = r.range(T.rough[0], T.rough[1]);
-  const fwStart = par === 3 ? Lp - 30 : r.range(70, 115);
+  let fwStart = par === 3 ? Lp - 30 : r.range(70, 115);
+  if (O && O.fwStart && par !== 3) fwStart = O.fwStart * Lp;
+  // a band across the hole that has to be carried: a desert wash, a strip of heather
+  const cross = O && O.cross ? { s0: O.cross[0] * Lp, s1: O.cross[1] * Lp, surf: S[O.cross[2]] } : null;
   const fwPhase = r() * 100;
   H.fwHalf = (s) => {
     let w = fwBase * (1 + 0.16 * noise(s / 70 + fwPhase, 3.3));
@@ -263,7 +285,8 @@ export function buildHole(course, n) {
   // ----- Bunkers -----
   const bunkers = [];
   const pot = !!T.pot;
-  const nGreenside = clamp(Math.round((par === 3 ? r.range(2, 4.4) : r.range(1, 3.6)) * T.bunkers), 0, 5);
+  let nGreenside = clamp(Math.round((par === 3 ? r.range(2, 4.4) : r.range(1, 3.6)) * T.bunkers), 0, 5);
+  if (O && O.gb != null) nGreenside = O.gb;
   const angles = [-0.65, 0.65, -1.45, 1.45, -2.4, 2.4, Math.PI].sort(() => r() - 0.5);
   for (let i = 0; i < nGreenside; i++) {
     const a = angles[i] + r.range(-0.2, 0.2);      // 0 = the front of the green (toward the tee)
@@ -330,6 +353,18 @@ export function buildHole(course, n) {
     water.push({ type: 'creek', s: sc, w: r.range(4.5, 7.5), ph: r() * 50 });
   }
   if (T.ocean && r() < T.ocean) water.push({ type: 'ocean', side: r.sign(), d: null });
+  if (O && O.water) {
+    water.length = 0;
+    for (const w of O.water) {
+      if (w.type === 'band') water.push({ type: 'band', s0: w.f0 * Lp, s1: w.toGreen ? Lp - rz - w.toGreen : w.f1 * Lp, d0: w.d0, d1: w.d1 });
+      else if (w.type === 'creek') water.push({ type: 'creek', s: w.f * Lp, w: w.w, ph: r() * 50 });
+      else if (w.type === 'ocean') water.push({ type: 'ocean', side: w.side, d: null });
+      else if (w.type === 'pond') {
+        const p = H.pointAt(Lp - 3, w.side * (rx + 12));
+        water.push({ type: 'pond', x: p.x, z: p.z, rx: 12, rz: 17, rot: Math.atan2(-Math.sin(hN), -Math.cos(hN)), ph: r() * TAU });
+      }
+    }
+  }
   for (const w of water) if (w.type === 'ocean') w.d = (s) => H.roughEdge(s) + 6 + 6 * noise(s / 60, 40);
   H.water = water;
   // signed distance into water (negative inside), from line-of-play coordinates
@@ -358,15 +393,26 @@ export function buildHole(course, n) {
   };
 
   // ----- The lie of the land -----
-  const hills = T.hills, elevTotal = r.range(-1, 1) * T.elev, sideSlope = r.range(-1, 1) * T.elev * 0.012;
+  const hills = T.hills;
+  let elevTotal = r.range(-1, 1) * T.elev, sideSlope = r.range(-1, 1) * T.elev * 0.012;
+  if (O && O.drop != null) { elevTotal = O.drop; sideSlope *= 0.4; }
   const dunes = T.dunes || 0;
+  // a ravine across the hole (from s0 to s1, so deep), its sides easing in
+  const dip = O && O.dip ? { s0: O.dip[0] * Lp, s1: O.dip[1] * Lp, depth: O.dip[2] } : null;
+  const dipAt = (s) => {
+    if (!dip) return 0;
+    const e = (dip.s1 - dip.s0) * 0.38;
+    return -dip.depth * smooth(dip.s0, dip.s0 + e, s) * smooth(dip.s1, dip.s1 - e, s);
+  };
   // the climb (or fall) from tee to green follows straight-line progress toward the green: smooth everywhere, where the
   // distance along a dogleg would jump on the inside of the bend
   const gl2 = G.x * G.x + G.z * G.z || 1;
-  const prog = (x, z) => clamp((x * G.x + z * G.z) / gl2, -0.1, 1.1);
-  const base = (x, z, s, d) => hills * noise.fbm(x / 115, z / 115, 4) + elevTotal * prog(x, z) + sideSlope * d
+  const prog0 = (x, z) => clamp((x * G.x + z * G.z) / gl2, -0.1, 1.1);
+  // a cliff-top or hilltop tee: the fall comes early (by dropAt of the way) and the land then levels off
+  const prog = O && O.dropAt ? (x, z) => smooth(0.02, O.dropAt, prog0(x, z)) : prog0;
+  const base = (x, z, s, d) => hills * noise.fbm(x / 115, z / 115, 4) + elevTotal * prog(x, z) + sideSlope * d + dipAt(s)
     + (dunes ? dunes * smooth(H.fwHalf(s) + 2, H.roughEdge(s) + 10, Math.abs(d)) * (0.55 + 0.45 * noise(x / 22, z / 22)) : 0);
-  const smoothBase = (x, z, s, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * prog(x, z) + sideSlope * d * 0.5;
+  const smoothBase = (x, z, s, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * prog(x, z) + sideSlope * d * 0.5 + dipAt(s);
   // the floor of a creek's valley: the land's big shapes without the smaller hills
   const creekFloor = (x, z, d) => hills * 0.7 * noise.fbm(x / 240, z / 240, 2) + elevTotal * prog(x, z) + sideSlope * d;
   const gp = H.project(G.x, G.z);
@@ -471,6 +517,8 @@ export function buildHole(course, n) {
     else if (T.waste && ad > fwh + 5) surf = S.waste;
     else if (ad < re) surf = S.rough;
     else surf = S.deep;
+    // the band to carry
+    if (cross && s > cross.s0 && s < cross.s1 && (surf === S.fairway || surf === S.firstcut || surf === S.rough || surf === S.deep || surf === S.waste)) surf = cross.surf;
     // a fairway apron running into the front of the green
     if ((surf === S.rough || surf === S.firstcut || surf === S.deep) && par === 3 && s > Lp - rz - 22 && s < Lp && ad < rx * 0.75) surf = S.fairway;
     const oob = (water.some((w) => w.type === 'ocean' && w.side * d > 0) ? false : ad > H.oobHalf(s)) || s > Lp + 50 || s < -28;
@@ -500,13 +548,14 @@ export function buildHole(course, n) {
   const trees = [];
   const tTypes = T.trees;
   if (tTypes.length || T.gorse) {
-    const dens = T.treeDensity;
+    const dens = T.treeDensity * ((O && O.trees) || 1);
     for (let s = -25; s < Lp + 45; s += r.range(5, 9)) {
       for (const side of [-1, 1]) {
         const re = H.roughEdge(s), oob = H.oobHalf(s);
         const n2 = Math.round(r.range(0.5, 2.6) * Math.max(dens, 0.3));
         for (let k = 0; k < n2; k++) {
-          const lat = side * r.range(re + 1.5, oob + 28);
+          // an avenue: trees close in on both sides of the fairway
+          const lat = side * r.range(O && O.chute && s < Lp - 40 ? H.fwHalf(s) + 5 : re + 1.5, oob + 28);
           const p = H.pointAt(s + r.range(-3, 3), lat);
           const cl = noise(p.x / 38 + 5, p.z / 38 - 5);
           if (cl < 0.15 - dens * 0.45) continue;               // clumps and gaps

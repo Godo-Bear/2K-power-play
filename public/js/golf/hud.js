@@ -34,7 +34,7 @@ export class GolfHud {
       </div>
       <canvas class="g-map" width="170" height="250"></canvas>
       <div class="g-meter"><div class="g-track"><i class="g-over"></i><i class="g-zone"></i><i class="g-full"></i><i class="g-tick"></i><i class="g-pin"></i><i class="g-fill"></i><i class="g-mark"></i><i class="g-pmark"></i></div><div class="g-mlabel"></div></div>
-      <div class="g-banner"><b></b><span></span></div>
+      <div class="g-banner"><b></b><span></span><em></em></div>
       <div class="g-help"></div>
       <div class="g-coach"></div>
       <div class="g-touch">
@@ -140,10 +140,12 @@ export class GolfHud {
     t.dataset.phase = m.phase;
     t.dataset.style = m.style || 'classic';
   }
-  banner(title, sub = '', kind = '', dur = 2.2) {
+  // tip: an optional line under it (a signature hole's test off the tee)
+  banner(title, sub = '', kind = '', dur = 2.2, tip = '') {
     const b = this.$('.g-banner');
     b.querySelector('b').textContent = title;
     b.querySelector('span').textContent = sub;
+    b.querySelector('em').textContent = tip;
     b.className = 'g-banner show ' + kind;
     clearTimeout(this.bannerTo);
     if (dur > 0) this.bannerTo = setTimeout(() => b.classList.remove('show'), dur * 1000);
