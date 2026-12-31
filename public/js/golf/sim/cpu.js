@@ -186,9 +186,11 @@ export function planShot(Rd, p, o = {}) {
       cands.push({ club: c, target: H.pointAt(s, 0), kind: 'layup' });
     }
   }
-  // keep the list short: the nearest few lay-ups plus everything else
-  const lay = cands.filter((c) => c.kind === 'layup').slice(0, 5);
-  const list = [...cands.filter((c) => c.kind !== 'layup'), ...lay.slice(0, o.quick ? 3 : 5)];
+  // keep the list short: the longest few lay-ups, then shorter ones spread out (so a creek or a band of heather in the
+  // landing area can be played short of, with a mid-iron)
+  const all = cands.filter((c) => c.kind === 'layup');
+  const lay = all.filter((c, i) => i < 3 || (i % 2 === 1 && i < 10));
+  const list = [...cands.filter((c) => c.kind !== 'layup'), ...lay.slice(0, o.quick ? 3 : 6)];
   let best = null;
   const rr = rng(hash32('plan', Rd.seed, b.x.toFixed(2), b.z.toFixed(2)));
   for (const cd of list) {

@@ -397,7 +397,8 @@ export function waterDrop(H, w, from, pin) {
     const qx = px + dx * 1.2, qz = pz + dz * 1.2;
     const g = H.field(qx, qz);
     if (g.surf !== S.water && !g.oob && Math.hypot(qx - pin.x, qz - pin.z) >= dPin - 0.5) return { x: qx, z: qz };
-    if (!f.oob) return { x: px, z: pz };
+    // never on the green itself (an island green: a ball over the back walks back across it to the near shore)
+    if (!f.oob && f.surf !== S.green && f.surf !== S.fringe) return { x: px, z: pz };
   }
   void ex; void ez;
   return { x: from.x, z: from.z };
